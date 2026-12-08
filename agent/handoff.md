@@ -1,5 +1,11 @@
 # PrismLauncher 交接
 
+## 2026-12-08 Modrinth 导入来源确认
+
+`ModrinthCreationTask::promptForUntrustedMods()` 保留原可信入口和新岛包标记（可解析的 `pack-id`）的整包豁免。其他包逐条检查全部下载地址，`ModrinthAPI::isTrustedPackDownload()` 仅接受 HTTPS。精确放行 `cdn.modrinth.com`、`edge.forgecdn.net`、`mediafilez.forgecdn.net`，自有域名允许 `*.ashbill.com`（含多级子域，不含裸域）。陌生备用源和直接附带的 mods 文件仍会触发确认。仅调整提示，下载和校验流程保持原样。
+
+Release 构建和 ModrinthUrl、NiijimaInstalledPacks 两组测试已通过。交付时静态复核来源判断，增量构建确认产物已是最新。已替换本机 `install-niijima/niijima-launcher.exe`，SHA-256 与 Release 一致。未实测 GUI 导入，未发布安装器。
+
 > 2026-10-31 21:41提交交接：本页各次“未commit”描述保留为当时状态；用户现已要求按功能提交三个仓库，提交结果以Git历史为准。本机交付维持test0010/pack-id9、helper0.1.30、TrainResync1.6.0.m，等待用户测试；未push。
 
 ## 2026-11-02 首页与 Prism 切换、启动前查更新

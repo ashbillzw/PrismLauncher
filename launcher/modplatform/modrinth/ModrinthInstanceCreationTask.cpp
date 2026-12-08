@@ -1,4 +1,5 @@
 #include "ModrinthInstanceCreationTask.h"
+#include "ModrinthAPI.h"
 
 #include "Application.h"
 #include "FileSystem.h"
@@ -482,7 +483,7 @@ bool ModrinthCreationTask::promptForUntrustedMods()
 
     for (const auto& file : m_files) {
         for (const auto& url : file.downloads) {
-            if (url.scheme() != "https" || url.host() != BuildConfig.MODRINTH_DOWNLOAD_HOST) {
+            if (!ModrinthAPI::isTrustedPackDownload(url)) {
                 untrustedMods.append(file.path);
                 break;
             }

@@ -12,6 +12,16 @@
 #include "net/ApiRequest.h"
 #include "net/NetJob.h"
 
+bool ModrinthAPI::isTrustedPackDownload(const QUrl& url)
+{
+    if (!url.isValid() || url.scheme() != "https")
+        return false;
+
+    const auto host = url.host();
+    return host == BuildConfig.MODRINTH_DOWNLOAD_HOST || host == BuildConfig.FLAME_DOWNLOAD_HOST ||
+           host == "mediafilez.forgecdn.net" || host.endsWith(QStringLiteral(".ashbill.com"));
+}
+
 QString ModrinthAPI::getModpackIdFromUrl(const QUrl& url)
 {
     if (url.scheme().compare("modrinth", Qt::CaseInsensitive) != 0 || url.host().compare("modpack", Qt::CaseInsensitive) != 0) {

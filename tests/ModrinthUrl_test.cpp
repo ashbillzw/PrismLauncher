@@ -6,6 +6,25 @@ class ModrinthUrlTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void trustedPackDownloads()
+    {
+        QVERIFY(ModrinthAPI::isTrustedPackDownload(QUrl("https://cdn.modrinth.com/file")));
+        QVERIFY(ModrinthAPI::isTrustedPackDownload(QUrl("https://mediafilez.forgecdn.net/file")));
+        QVERIFY(ModrinthAPI::isTrustedPackDownload(QUrl("https://edge.forgecdn.net/file")));
+        QVERIFY(ModrinthAPI::isTrustedPackDownload(QUrl("https://mc.ashbill.com/file")));
+        QVERIFY(ModrinthAPI::isTrustedPackDownload(QUrl("https://mc1.ashbill.com:25572/file")));
+
+        QVERIFY(ModrinthAPI::isTrustedPackDownload(QUrl("https://other.ashbill.com/file")));
+        QVERIFY(ModrinthAPI::isTrustedPackDownload(QUrl("https://cdn.test.ashbill.com/file")));
+
+        QVERIFY(!ModrinthAPI::isTrustedPackDownload(QUrl("http://edge.forgecdn.net/file")));
+        QVERIFY(!ModrinthAPI::isTrustedPackDownload(QUrl("http://mc.ashbill.com/file")));
+        QVERIFY(!ModrinthAPI::isTrustedPackDownload(QUrl("https://ashbill.com/file")));
+        QVERIFY(!ModrinthAPI::isTrustedPackDownload(QUrl("https://fakeashbill.com/file")));
+        QVERIFY(!ModrinthAPI::isTrustedPackDownload(QUrl("https://mc1.ashbill.com.example.org/file")));
+        QVERIFY(!ModrinthAPI::isTrustedPackDownload(QUrl("https://cdn.modrinth.com@example.org/file")));
+    }
+
     void parseModpackLink_data()
     {
         QTest::addColumn<QString>("link");

@@ -46,6 +46,7 @@ class ModrinthAPI final : public ResourceAPI {
     std::pair<Task::Ptr, QByteArray*> getProjects(QStringList addonIds) const override;
 
     static QString getModpackIdFromUrl(const QUrl& url);
+    static bool isTrustedPackDownload(const QUrl& url);
 
     std::pair<Task::Ptr, QByteArray*> getModCategories() const override;
     static QList<ModPlatform::Category> loadCategories(const QByteArray& response, const QString& projectType);

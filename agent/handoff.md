@@ -1,5 +1,31 @@
 # PrismLauncher 交接
 
+## 2026-12-09 后台首次显示置底通过
+
+2026-12-09 01:46（UTC+08:00）后台首次显示置底实测通过，取代 01:39 只关闭自动聚焦的实现。Windows 新岛启动器沿用 NewLaunch.jar 中的 Agent，只在后台模式替换 Forge 47.4.6 的首次显示调用。使用 LWJGL 的 SetWindowPos 一次完成 HWND_BOTTOM 和 SWP_SHOWWINDOW、SWP_NOACTIVATE、SWP_NOMOVE、SWP_NOSIZE，后续不持续置底。若 Windows 返回失败，退回先前的无聚焦显示，此时不保证没有遮挡。普通启动和 --foreground 不启用此逻辑。
+
+本机 test0144（pack-id 141，PID 14288）01:46:56.657 记录首次置底成功，01:47:20.912 跳过全屏。用户确认首分钟全程没挡住，启动器在整轮未记录游戏进入前台。100 步通过，1600×900，退出后保留 fullscreen:true、OverrideWindow=false、854×480。游戏和启动器均退出。独立工作目录 tmp/window-bottom-idle-0146/cdb3c03b-be71-4f02-bda4-4abd9cb58ef2/ 保存 latest.log、launcher-focus.txt、pid 和 result.json。
+
+本机已更新 install-niijima/jars/NewLaunch.jar，沿用前一版配套 EXE。发布时仍需同时带上两者。旧 JAR 备份在 tmp/NewLaunch-before-bottom-0146.jar。编译及离线测试见 tmp/window-bottom-build.log 和 tmp/window-bottom-probe.log，覆盖真实 Forge 类字节码、模拟置底成功和被拒绝、普通启动、缺少 ASM 和方法不匹配。尚未发布。
+
+## 2026-12-09 后台修复首次实测
+
+2026-12-09 01:39（UTC+08:00）使用新版 EXE 和 NewLaunch.jar 复测 test0144。游戏 PID 9436 带后台参数及 Java Agent。首 65 秒与退出后检查均未发现该游戏的前台事件、主动交接或观察器安装失败。用户仍看到红色窗口盖到前面，桌面不受遮挡的目标未通过。观察器没有测量窗口层级，不能用事件数为零推断窗口不可见。100 步通过，1600×900，游戏及启动器均退出。独立工作目录 tmp/background-fixed-idle-0127/1e32c06e-73a6-4f00-a4ad-56ce4f2ca3d8/ 中保存了 launcher-focus.txt、pid、result.json 和 latest.log。
+
+## 2026-12-09 Forge 初次显示的后台修复
+
+用户在 test0144 保持不操作时，启动器 +6.102 秒记录游戏 PID 19924 进入前台，用户确认窗口弹出。Forge 47.4.6 的 DisplayWindow.initWindow 在 TrainResync 生效前约 24 秒显示窗口，先前跳过全屏和主动置前的处理继续保留。
+
+Windows 新岛构建把 BackgroundAgent 放入已有的 NewLaunch.jar。LauncherPartLaunch 仅在 niijimaBackground 为真且 JAR 清单声明该入口时追加 -javaagent。Agent 沿用 niijima.background，在匹配 Forge 的 DisplayWindow 后注销转换器。只针对 initWindow(String) 的唯一 glfwShowWindow(long) 调用，保存该窗口的 GLFW_FOCUS_ON_SHOW 值，设为 0，显示后恢复。缺少 ASM、结构不符或旧引导包时跳过这项修复并记录，普通启动不传 Agent。未改 Forge 文件与实例配置。
+
+编译期需 ASM 和 asm-tree 9.7.1，CMake 用 SHA-256 校验 Maven Central 文件。本机复用了 libraries/org/ow2/asm 下已有的对应 JAR，放入 build-ashbill/libraries/launcher/。运行期使用 Forge 类路径，不另捆绑 ASM。Release 编译成功，install-niijima 下的 EXE 和 jars/NewLaunch.jar 已成对更新并核对哈希，发行时也要一起更新。旧文件在独立工作目录 tmp/before-early-window-20261209-0118/。tmp/early-window-probe.log 记录了真实 Forge 类字节码检查、模拟窗口开关、普通启动、缺依赖和不匹配降级测试。应看到最后一行 PASS，两条 Skipping 为主动构造的反例。未启动修改后的游戏，尚未验证 Windows 实际焦点。未发布。
+
+## 2026-12-09 后台启动
+
+observeTestLaunch 沿用 .niijima-test/request.json 的 run UUID 校验，默认后台，可用顶层 background=false 退出后台模式。niijimaBackground 与内存上限一样仅在本次启动生效，结束时清除。后台启动跳过首页 watchGameWindow，传 1600×900 和 -Dniijima.background=true。TrainResync 1.6.0.ct 负责跳过启动全屏和游戏内主动置前。普通启动沿用原有设置。整合包的 run.py 可加 --foreground，不再临时编辑窗口配置文件。需配套更新启动器和模组。
+
+本地 Release 构建成功，已替换 install-niijima/niijima-launcher.exe。test0144（pack-id 141）背景运行 100 步通过，游戏报告 1600×900，退出后仍保留全屏偏好和实例原尺寸。游戏和启动器均已退出。前台请求只做了脚本模拟。事后审计发现，启动器在 +5.976 秒记录 PID 10384 的 GLFW 窗口进入前台，未记录主动交接。推算约 00:51:27.397，与 Forge 47.4.6 的早期窗口显示吻合，早于 00:51:53.539 的跳过全屏日志。被动观察在首个成功事件后即停止，不能判断后续是否再次激活。100 步通过不代表全程无焦点变化。证据在独立工作目录 tmp/background-verified/1e168f87-0469-4c63-bb58-e66b3657c83d/。未发布。
+
 ## 2026-12-08 Modrinth 导入来源确认
 
 `ModrinthCreationTask::promptForUntrustedMods()` 保留原可信入口和新岛包标记（可解析的 `pack-id`）的整包豁免。其他包逐条检查全部下载地址，`ModrinthAPI::isTrustedPackDownload()` 仅接受 HTTPS。精确放行 `cdn.modrinth.com`、`edge.forgecdn.net`、`mediafilez.forgecdn.net`，自有域名允许 `*.ashbill.com`（含多级子域，不含裸域）。陌生备用源和直接附带的 mods 文件仍会触发确认。仅调整提示，下载和校验流程保持原样。

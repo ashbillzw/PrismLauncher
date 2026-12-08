@@ -26,9 +26,11 @@ void Niijima::observeTestLaunch(LaunchController* controller)
     if (id.isNull())
         return;
     controller->instance()->setProperty("niijimaTestHeapCap", plan.value("heapMiB").toInt());
+    controller->instance()->setProperty("niijimaBackground", plan.value("background").toBool(true));
     const auto session = id.toString(QUuid::WithoutBraces);
     QObject::connect(controller, &LaunchController::finished, controller, [directory, session, controller] {
         controller->instance()->setProperty("niijimaTestHeapCap", QVariant());
+        controller->instance()->setProperty("niijimaBackground", QVariant());
         QStringList errors;
         if (!directory.exists(session + "/result.json")) {
             if (auto* task = controller->instance()->getLaunchTask()) {

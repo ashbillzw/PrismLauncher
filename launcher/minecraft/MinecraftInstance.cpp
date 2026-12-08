@@ -611,6 +611,8 @@ QStringList MinecraftInstance::javaArguments()
 
     // custom args go first. we want to override them if we have our own here.
     args.append(extraArguments());
+    if (property("niijimaBackground").toBool())
+        args << "-Dniijima.background=true";
 
     // OSX dock icon and name
 #ifdef Q_OS_MAC
@@ -856,7 +858,9 @@ QString MinecraftInstance::createLaunchScript(AuthSessionPtr session, MinecraftT
     // window size, title and state, legacy
     {
         QString windowParams;
-        if (settings()->get("LaunchMaximized").toBool()) {
+        if (property("niijimaBackground").toBool()) {
+            windowParams = "1600x900";
+        } else if (settings()->get("LaunchMaximized").toBool()) {
             // FIXME doesn't support maximisation
             if (!isLegacy()) {
                 auto screen = QGuiApplication::primaryScreen();
@@ -1027,7 +1031,9 @@ QStringList MinecraftInstance::verboseDescription(AuthSessionPtr session, Minecr
 
     // window size
     QString windowParams;
-    if (settings->get("LaunchMaximized").toBool()) {
+    if (property("niijimaBackground").toBool()) {
+        out << "Window size: 1600 x 900";
+    } else if (settings->get("LaunchMaximized").toBool()) {
         out << "Window size: max (if available)";
     } else {
         auto width = settings->get("MinecraftWinWidth").toInt();

@@ -44,6 +44,7 @@
 #include "minecraft/MinecraftInstance.h"
 
 #ifdef Q_OS_WIN
+#include "MMCZip.h"
 #include "niijima/StartupFocusWin.h"
 #endif
 
@@ -97,6 +98,16 @@ void LauncherPartLaunch::executeTask()
 
     m_launchScript = instance->createLaunchScript(m_session, m_targetToJoin);
     QStringList args = instance->javaArguments();
+#ifdef Q_OS_WIN
+    if (instance->property("niijimaBackground").toBool()) {
+        // An older NewLaunch.jar without Premain-Class would abort the JVM.
+        auto manifest = MMCZip::ArchiveReader(jarPath).readFile("META-INF/MANIFEST.MF");
+        if (manifest && manifest.value().contains("Premain-Class: org.prismlauncher.BackgroundAgent"))
+            args << "-javaagent:" + FS::getPathNameInLocal8bit(jarPath);
+        else
+            qWarning() << "NewLaunch.jar lacks the early background-window agent";
+    }
+#endif
     QString allArgs = args.join(" ");
     emit logLine("Java arguments:\n  " + m_parent->censorPrivateInfo(allArgs) + "\n", MessageLevel::Launcher);
 

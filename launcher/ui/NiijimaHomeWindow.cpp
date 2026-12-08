@@ -855,7 +855,7 @@ void NiijimaHomeWindow::launchInstance(MinecraftInstance* inst)
                 accounts->setDefaultAccount(account);
         }
     }
-    if (APPLICATION->launch(inst, LaunchMode::Normal, nullptr, account) && starting)
+    if (APPLICATION->launch(inst, LaunchMode::Normal, nullptr, account) && starting && !inst->property("niijimaBackground").toBool())
         watchGameWindow(inst);
 }
 

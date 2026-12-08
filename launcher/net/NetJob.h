@@ -78,6 +78,7 @@ class NetJob : public ConcurrentTask {
 
    private:
     QNetworkAccessManager* m_network;
+    bool m_waitingForMirror = false;
 
     int m_try = 1;
     bool m_ask_retry = true;

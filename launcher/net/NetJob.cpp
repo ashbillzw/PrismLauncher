@@ -42,6 +42,7 @@
 #if defined(LAUNCHER_APPLICATION)
 #include <QApplication>
 #include "Application.h"
+#include "niijima/LocalTest.h"
 #include "settings/SettingsObject.h"
 #include "ui/dialogs/NetworkJobFailedDialog.h"
 #endif
@@ -67,18 +68,42 @@ auto NetJob::addNetAction(Net::Request::Ptr action) -> bool
 
 void NetJob::executeNextSubTask()
 {
+    if (m_waitingForMirror)
+        return;
     // We're finished, check for failures and retry if we can (up to 3 times)
     if (isRunning() && m_queue.isEmpty() && m_doing.isEmpty() && !m_failed.isEmpty() && m_try < 3) {
         m_try += 1;
         m_failed.removeIf([this](QHash<Task*, Task::Ptr>::iterator task) {
-            // there is no point in retying on 404 Not Found
-            if (static_cast<Net::Request*>(task->get())->replyStatusCode() == 404) {
+            auto* request = static_cast<Net::Request*>(task->get());
+#if defined(LAUNCHER_APPLICATION)
+            // Metadata needs the upstream index's checksum and is handled by BaseEntityLoadTask.
+            if (auto* network = qobject_cast<Niijima::LocalTestNetwork*>(m_network);
+                network && !request->url().path().contains("/niijima-mirror/meta/")) {
+                if (auto source = network->fallback(request->url()); !source.isEmpty()) {
+                    request->setUrl(source);
+                    m_waitingForMirror = true;
+                }
+            }
+#endif
+            if (request->replyStatusCode() == 404) {
                 return false;
             }
             m_done.remove(task->get());
             m_queue.enqueue(*task);
             return true;
         });
+#if defined(LAUNCHER_APPLICATION)
+        if (m_waitingForMirror) {
+            auto* network = static_cast<Niijima::LocalTestNetwork*>(m_network);
+            network->whenConfirmed(this, [this] {
+                if (m_waitingForMirror) {
+                    m_waitingForMirror = false;
+                    ConcurrentTask::executeTask();
+                }
+            });
+            return;
+        }
+#endif
     }
     ConcurrentTask::executeNextSubTask();
 }
@@ -105,6 +130,12 @@ auto NetJob::canAbort() const -> bool
 
 auto NetJob::abort() -> bool
 {
+    if (m_waitingForMirror) {
+        m_waitingForMirror = false;
+        m_queue.clear();
+        emitAborted();
+        return true;
+    }
     // fail all downloads on the queue
     for (auto task : m_queue)
         m_failed.insert(task.get(), task);

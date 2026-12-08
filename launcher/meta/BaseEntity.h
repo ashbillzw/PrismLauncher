@@ -69,6 +69,8 @@ class BaseEntityLoadTask : public Task {
     void executeTask() override;
 
    private:
+    void download(const QUrl& url, const QString& expected, bool upstream = false);
+    void downloadUpstream(const QUrl& url);
     BaseEntity* m_entity;
     Net::Mode m_mode;
     bool m_forceReload = false;

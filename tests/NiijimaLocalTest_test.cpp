@@ -137,6 +137,68 @@ private slots:
         QVERIFY(!config.error.isEmpty());
     }
 
+    void mirrorFallbackPolicy()
+    {
+        QTemporaryDir root;
+        QVERIFY(QDir(root.path()).mkpath("packs"));
+        QFile index(root.filePath("packs/latest.json"));
+        QVERIFY(index.open(QIODevice::WriteOnly));
+        index.close();
+        QFile file(root.filePath("test.json"));
+        auto load = [&](QJsonValue force) {
+            QJsonObject json{{"packs", "packs"}, {"mirror", "missing"}, {"force-mirror", force}};
+            if (!file.open(QIODevice::WriteOnly))
+                qFatal("Cannot write fixture");
+            file.write(QJsonDocument(json).toJson());
+            file.close();
+            return Niijima::LocalTest::load(file.fileName());
+        };
+        const QUrl mirror(Niijima::distributionRoot() + "niijima-mirror/");
+        const auto fabric = mirror.resolved(QUrl("meta/v1/net.fabricmc.fabric-loader/index.json"));
+        for (const auto& value : { QJsonValue(QJsonValue::Undefined), QJsonValue(false) }) {
+            auto config = load(value);
+            QVERIFY(config.error.isEmpty());
+            QVERIFY(!config.forceMirror);
+            QCOMPARE(config.upstream(fabric), QUrl("https://meta.prismlauncher.org/v1/net.fabricmc.fabric-loader/index.json"));
+            QCOMPARE(config.upstream(mirror.resolved(QUrl("meta/v1/net.minecraft/1.21.1.json"))),
+                     QUrl("https://meta.prismlauncher.org/v1/net.minecraft/1.21.1.json"));
+            QCOMPARE(config.upstream(mirror.resolved(QUrl("assets/ab/abc"))), QUrl("https://resources.download.minecraft.net/ab/abc"));
+            QCOMPARE(config.upstream(mirror.resolved(QUrl("files/libraries.minecraft.net/a.jar"))), QUrl("https://libraries.minecraft.net/a.jar"));
+            QVERIFY(config.upstream(mirror.resolved(QUrl("files/unknown.example/a.jar"))).isEmpty());
+            QVERIFY(config.upstream(QUrl(config.root + "packs/latest.json")).isEmpty());
+            QVERIFY(config.upstream(QUrl("https://example.org/niijima-mirror/meta/v1/index.json")).isEmpty());
+            Niijima::LocalTestNetwork network(config);
+            int warnings = 0;
+            connect(&network, &Niijima::LocalTestNetwork::mirrorFallback, this, [&] { ++warnings; });
+            QVERIFY(network.fallback(QUrl(config.root + "packs/latest.json")).isEmpty());
+            QCOMPARE(warnings, 0);
+            int downloads = 0;
+            QVERIFY(!network.fallback(fabric).isEmpty());
+            network.whenConfirmed(this, [&] { ++downloads; });
+            QVERIFY(!network.fallback(mirror.resolved(QUrl("assets/ab/abc"))).isEmpty());
+            network.whenConfirmed(this, [&] { ++downloads; });
+            {
+                QObject cancelled;
+                network.whenConfirmed(&cancelled, [&] { ++downloads; });
+            }
+            QCOMPARE(warnings, 1);
+            QCOMPARE(downloads, 0);
+            network.confirmFallback();
+            QCOMPARE(downloads, 2);
+            QVERIFY(!network.fallback(fabric).isEmpty());
+            network.whenConfirmed(this, [&] { ++downloads; });
+            QCOMPARE(downloads, 3);
+            QCOMPARE(warnings, 1);
+        }
+        auto strict = load(true);
+        QVERIFY(strict.forceMirror);
+        QVERIFY(!strict.error.isEmpty());
+        strict.error.clear();
+        QVERIFY(strict.upstream(fabric).isEmpty());
+        QVERIFY(!load(QStringLiteral("false")).error.isEmpty());
+        QVERIFY(Niijima::LocalTest().upstream(fabric).isEmpty());
+    }
+
     void localRequestsKeepChecksumValidation()
     {
         QTemporaryDir temporary;

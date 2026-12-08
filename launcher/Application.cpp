@@ -1010,9 +1010,19 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
 
     // initialize network access and proxy setup
     {
-        if (BuildConfig.LAUNCHER_APPID == QStringLiteral("com.ashbill.NiijimaLauncher"))
-            m_network.reset(new Niijima::LocalTestNetwork(m_localTest));
-        else
+        if (BuildConfig.LAUNCHER_APPID == QStringLiteral("com.ashbill.NiijimaLauncher")) {
+            auto* network = new Niijima::LocalTestNetwork(m_localTest);
+            m_network.reset(network);
+            connect(network, &Niijima::LocalTestNetwork::mirrorFallback, this, [this, network] {
+                auto* warning = CustomMessageBox::selectable(
+                    activeWindow(), tr("Warning"), QStringLiteral("本地镜像缺少所需资源或无法读取，已切换到网络下载。"),
+                    QMessageBox::Warning, QMessageBox::Ok, QMessageBox::Ok);
+                warning->setAttribute(Qt::WA_DeleteOnClose);
+                connect(warning, &QMessageBox::finished, network, &Niijima::LocalTestNetwork::confirmFallback);
+                warning->setWindowModality(Qt::ApplicationModal);
+                warning->show();
+            });
+        } else
             m_network.reset(new QNetworkAccessManager);
         QString proxyTypeStr = settings()->get("ProxyType").toString();
         QString addr = settings()->get("ProxyAddr").toString();

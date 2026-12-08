@@ -29,6 +29,9 @@
 
 #include "Application.h"
 #include "BuildConfig.h"
+#include "niijima/LocalTest.h"
+#include <QJsonArray>
+#include <QJsonDocument>
 #include "settings/SettingsObject.h"
 #include "tasks/Task.h"
 
@@ -150,10 +153,14 @@ void BaseEntityLoadTask::executeTask()
         emitSucceeded();
         return;
     }
+    download(m_entity->url(), m_entity->m_sha256);
+}
+
+void BaseEntityLoadTask::download(const QUrl& url, const QString& expected, bool upstream)
+{
     m_task.reset(new NetJob(QObject::tr("Download of meta file %1").arg(m_entity->localFilename()), APPLICATION->network()));
-    auto url = m_entity->url();
     auto entry = APPLICATION->metacache()->resolveEntry("meta", m_entity->localFilename());
-    if (m_forceReload) {
+    if (m_forceReload || upstream) {
         // clear validators so manual refreshes fetch a fresh body
         entry->setETag({});
         entry->setRemoteChangedTimestamp({});
@@ -164,14 +171,27 @@ void BaseEntityLoadTask::executeTask()
      * The validator parses the file and loads it into the object.
      * If that fails, the file is not written to storage.
      */
-    if (!m_entity->m_sha256.isEmpty()) {
-        dl->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha256, m_entity->m_sha256));
+    if (!expected.isEmpty()) {
+        dl->addValidator(new Net::ChecksumValidator(QCryptographicHash::Algorithm::Sha256, expected));
     }
     dl->addValidator(new ParsingValidator(m_entity));
     m_task->addNetAction(dl);
     m_task->setAskRetry(false);
-    connect(m_task.get(), &Task::failed, this, &BaseEntityLoadTask::emitFailed);
-    connect(m_task.get(), &Task::succeeded, this, [this]() {
+    connect(m_task.get(), &Task::failed, this, [this, url, upstream](const QString& reason) {
+        auto* network = qobject_cast<Niijima::LocalTestNetwork*>(APPLICATION->network());
+        if (!upstream && network && isRunning()) {
+            if (auto source = network->fallback(url); !source.isEmpty()) {
+                network->whenConfirmed(this, [this, source] {
+                    if (isRunning())
+                        downloadUpstream(source);
+                });
+                return;
+            }
+        }
+        emitFailed(reason);
+    });
+    connect(m_task.get(), &Task::succeeded, this, [this, expected]() {
+        m_entity->m_sha256 = expected;
         m_entity->m_loadStatus = BaseEntity::LoadStatus::Remote;
         m_entity->m_fileSha256 = m_entity->m_sha256;
         emitSucceeded();
@@ -182,6 +202,40 @@ void BaseEntityLoadTask::executeTask()
     connect(m_task.get(), &Task::status, this, &Task::setStatus);
     connect(m_task.get(), &Task::details, this, &Task::setDetails);
 
+    m_task->start();
+}
+
+void BaseEntityLoadTask::downloadUpstream(const QUrl& url)
+{
+    // Mirroring rewrites download URLs, so a mirror digest cannot validate the original JSON.
+    const auto file = m_entity->localFilename();
+    if (file == "index.json" || m_entity->m_sha256.isEmpty()) {
+        download(url, {}, true);
+        return;
+    }
+    const bool list = file.endsWith("/index.json");
+    const auto key = list ? file.section('/', 0, 0) : file.section('/', 1).chopped(5);
+    const auto parent = list ? QUrl(BuildConfig.META_URL).resolved(QUrl("index.json")) : url.resolved(QUrl("index.json"));
+    auto [request, bytes] = Net::ApiRequest::makeByteArray(parent);
+    m_task.reset(new NetJob(parent.toString(), APPLICATION->network()));
+    m_task->setAskRetry(false);
+    m_task->addNetAction(request);
+    connect(m_task.get(), &Task::failed, this, &BaseEntityLoadTask::emitFailed);
+    connect(m_task.get(), &Task::succeeded, this, [this, list, key, bytes, url] {
+        const auto index = QJsonDocument::fromJson(*bytes).object();
+        const auto entries = index.value(list ? "packages" : "versions").toArray();
+        for (const auto& entry : entries) {
+            const auto object = entry.toObject();
+            if (object.value(list ? "uid" : "version").toString() != key)
+                continue;
+            const auto hash = object.value("sha256").toString();
+            if (hash.size() == 64 && QByteArray::fromHex(hash.toLatin1()).size() == 32) {
+                download(url, hash, true);
+                return;
+            }
+        }
+        emitFailed(QStringLiteral("Missing upstream checksum for %1").arg(m_entity->localFilename()));
+    });
     m_task->start();
 }
 

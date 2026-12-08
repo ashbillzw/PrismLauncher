@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "niijima/PackError.h"
 #include "LocalTest.h"
+#include "BuildConfig.h"
 
 #include <QDir>
 #include <QFile>
@@ -54,6 +55,12 @@ LocalTest LocalTest::load(const QString& filename)
         return config;
     }
     const auto object = document.object();
+    const auto force = object.value("force-mirror");
+    if (!force.isUndefined() && !force.isBool()) {
+        config.error = packError(2002, QStringLiteral("Invalid force-mirror in %1").arg(filename));
+        return config;
+    }
+    config.forceMirror = force.toBool(false);
     const auto warning = object.value("testWarning");
     config.testWarningText = warning.toString();
     config.testWarning = object.contains("testWarning") && (!warning.isString() || !config.testWarningText.isEmpty());
@@ -61,8 +68,9 @@ LocalTest LocalTest::load(const QString& filename)
     config.packs = directory.absoluteFilePath(object.value("packs").toString());
     config.mirror = directory.absoluteFilePath(object.value("mirror").toString());
     if (object.value("packs").toString().isEmpty() || object.value("mirror").toString().isEmpty() ||
-        !QFileInfo(QDir(config.packs).filePath("latest.json")).isFile() || !QFileInfo(QDir(config.mirror).filePath("meta/v1/index.json")).isFile() ||
-        !QDir(config.mirror).exists("assets") || !QDir(config.mirror).exists("files")) {
+        !QFileInfo(QDir(config.packs).filePath("latest.json")).isFile() ||
+        (config.forceMirror && (!QFileInfo(QDir(config.mirror).filePath("meta/v1/index.json")).isFile() ||
+                                !QDir(config.mirror).exists("assets") || !QDir(config.mirror).exists("files")))) {
         qWarning() << "Invalid local test paths in" << filename << "packs:" << config.packs << "mirror:" << config.mirror;
         config.error = QStringLiteral("无法读取本地测试配置，或配置不正确。");
     }
@@ -88,6 +96,65 @@ QUrl LocalTest::resolve(const QUrl& requested) const
     if (relative.startsWith("niijima-mirror/"))
         return QUrl::fromLocalFile(QDir(mirror).absoluteFilePath(relative.mid(15)));
     return url;
+}
+
+QUrl LocalTest::upstream(const QUrl& requested) const
+{
+    if (!enabled || forceMirror || !error.isEmpty() || requested.hasQuery() || requested.hasFragment())
+        return {};
+    const auto url = distributionUrl(requested);
+    const QUrl base(root + "niijima-mirror/");
+    if (!base.isParentOf(url) || !resolve(url).isLocalFile())
+        return {};
+    const auto path = url.path().mid(base.path().size());
+    if (path.startsWith("meta/v1/") || path.startsWith("assets/")) {
+        const bool meta = path.startsWith("meta/v1/");
+        QUrl source(meta ? BuildConfig.META_URL : BuildConfig.DEFAULT_RESOURCE_BASE);
+        source.setPath(source.path() + path.mid(meta ? 8 : 7));
+        return source;
+    }
+    // The mirror builder preserves the HTTPS host and path, except for the pinned Temurin archive.
+    if (path == "files/adoptium/temurin17/OpenJDK17U-jdk_x64_windows_hotspot_17.0.20.1_1.zip")
+        return QUrl("https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.20.1%2B1/" + path.section('/', -1));
+    if (!path.startsWith("files/"))
+        return {};
+    static const QStringList hosts{ "build.lwjgl.org", "files.prismlauncher.org", "github.com", "libraries.minecraft.net",
+                                    "maven.minecraftforge.net", "piston-data.mojang.com", "piston-meta.mojang.com" };
+    const auto host = path.section('/', 1, 1);
+    if (!hosts.contains(host))
+        return {};
+    QUrl source("https://" + host);
+    source.setPath("/" + path.section('/', 2));
+    return source;
+}
+
+QUrl LocalTestNetwork::fallback(const QUrl& requested)
+{
+    auto source = m_config.upstream(requested);
+    if (!source.isEmpty()) {
+        qWarning() << "Using upstream for unavailable local mirror resource:" << source;
+        if (m_warning == Warning::Unshown) {
+            m_warning = Warning::Waiting;
+            emit mirrorFallback();
+        }
+    }
+    return source;
+}
+
+void LocalTestNetwork::whenConfirmed(QObject* context, std::function<void()> resume)
+{
+    if (m_warning == Warning::Confirmed)
+        resume();
+    else
+        connect(this, &LocalTestNetwork::fallbackConfirmed, context, std::move(resume), Qt::SingleShotConnection);
+}
+
+void LocalTestNetwork::confirmFallback()
+{
+    if (m_warning != Warning::Waiting)
+        return;
+    m_warning = Warning::Confirmed;
+    emit fallbackConfirmed();
 }
 
 QNetworkReply* LocalTestNetwork::createRequest(Operation operation, const QNetworkRequest& request, QIODevice* outgoingData)

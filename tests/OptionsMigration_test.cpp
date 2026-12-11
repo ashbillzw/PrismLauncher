@@ -119,6 +119,40 @@ private slots:
     }
 
 
+    void copySchematics()
+    {
+        QTemporaryDir tmp;
+        const QDir root(tmp.path());
+        const QString old = root.filePath("old/.minecraft");
+        const QString target = root.filePath("new");
+        const QString path = "schematics";
+        const QString layout = "/schematics/车站/月台.nbt";
+        const QByteArray blueprint("A\0B", 3);
+        QVERIFY(root.mkpath(target));
+        const QJsonObject rule{{"path",path},{"mode","copyDirectory"}};
+        const QJsonArray rules{rule};
+        put(target + "/niijima-pack.json", QJsonDocument(QJsonObject{{"pack-id","62"},{"migration",QJsonObject{{"files",rules}}}}).toJson());
+        QVERIFY(!Niijima::migrationItemAvailable(old, rule));
+        QVERIFY(root.mkpath(old + "/schematics/车站/空目录"));
+        put(old + layout, blueprint);
+        const auto manual = Niijima::migrationSource(root.filePath("old"), rules);
+        QCOMPARE(manual.gameDir, old);
+        QVERIFY(Niijima::migrationItemAvailable(old, rule));
+        QVERIFY(Niijima::migrateSettings(manual, {}, target, QSet<QString>{path}));
+        QVERIFY(QFileInfo(target + "/schematics/车站/空目录").isDir());
+        QFile migrated(target + layout);
+        QVERIFY(migrated.open(QIODevice::ReadOnly));
+        QCOMPARE(migrated.readAll(), blueprint);
+        migrated.close();
+
+        put(old + layout, "updated");
+        put(target + "/schematics/keep.nbt", "keep");
+        QVERIFY(Niijima::migrateSettings({old, "61"}, {}, target, QSet<QString>{path}));
+        QVERIFY(migrated.open(QIODevice::ReadOnly));
+        QCOMPARE(migrated.readAll(), QByteArray("updated"));
+        QVERIFY(QFileInfo::exists(target + "/schematics/keep.nbt"));
+    }
+
     void partialMapMigration()
     {
         QTemporaryDir tmp;

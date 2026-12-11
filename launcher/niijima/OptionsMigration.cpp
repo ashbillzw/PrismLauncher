@@ -148,6 +148,8 @@ static bool inside(const QString& directory, const QFileInfo& file)
 
 static const QString ftbMapPath = QStringLiteral("local/ftbchunks/data");
 
+static const QString schematicsPath = QStringLiteral("schematics");
+
 static bool linked(const QFileInfo& entry)
 {
     return entry.isSymLink() || entry.isJunction();
@@ -187,10 +189,12 @@ bool migrationItemAvailable(const QString& game, const QJsonObject& rule)
     if (rule.value("mode") == "mergeFtbMaps")
         return path == ftbMapPath && !mapWorlds(game).isEmpty();
     const QFileInfo file(QDir(game).filePath(path));
+    if (rule.value("mode") == "copyDirectory")
+        return path == schematicsPath && file.isDir() && !linked(file) && inside(game, file);
     return file.isFile() && inside(game, file);
 }
 
-static bool copyMapTree(const QDir& source, const QDir& target)
+static bool copyTree(const QDir& source, const QDir& target)
 {
     if (!source.isReadable() || !target.mkpath("."))
         return false;
@@ -198,39 +202,54 @@ static bool copyMapTree(const QDir& source, const QDir& target)
         const auto to = target.filePath(item.fileName());
         if (linked(item))
             return false;
-        if (item.isDir() ? !copyMapTree(QDir(item.absoluteFilePath()), QDir(to))
-                         : !item.isFile() || !QFile::copy(item.absoluteFilePath(), to))
+        if (item.isDir()) {
+            if (!copyTree(QDir(item.absoluteFilePath()), QDir(to)))
+                return false;
+        } else if (!item.isFile() || (QFileInfo::exists(to) && !QFile::remove(to)) || !QFile::copy(item.absoluteFilePath(), to)) {
             return false;
+        }
     }
     return true;
 }
 
-static Result<> migrateMapWorlds(const QString& source, const QString& target)
+static Result<> migrateDirectories(const QString& source, const QString& target, const QString& path)
 {
-    const auto worlds = mapWorlds(source);
     const auto error = QStringLiteral("无法读取或写入配置文件");
-    if (worlds.isEmpty())
-        return std::unexpected(error);
     QDir output(target);
-    for (const auto& part : ftbMapPath.split('/')) {
-        const QFileInfo child(output.filePath(part));
-        if (linked(child) || (!child.exists() && !output.mkdir(part)) || !output.cd(part))
+    QFileInfoList directories;
+    if (path == ftbMapPath) {
+        directories = mapWorlds(source);
+        if (directories.isEmpty())
             return std::unexpected(error);
+        for (const auto& part : ftbMapPath.split('/')) {
+            const QFileInfo child(output.filePath(part));
+            if (linked(child) || (!child.exists() && !output.mkdir(part)) || !output.cd(part))
+                return std::unexpected(error);
+        }
+    } else {
+        const QFileInfo schematics(QDir(source).filePath(schematicsPath));
+        if (!schematics.isDir() || linked(schematics) || !inside(source, schematics))
+            return std::unexpected(error);
+        directories.append(schematics);
     }
     QLockFile lock(output.filePath(".niijima-migration.lock"));
     if (!lock.tryLock())
         return std::unexpected(error);
-    for (const auto& world : worlds) {
-        const QFileInfo destination(output.filePath(world.fileName()));
-        if (linked(destination) || inside(world.absoluteFilePath(), QFileInfo(output.path()))
-            || (destination.exists() && (!destination.isDir() || destination == world || inside(destination.filePath(), world))))
+    for (const auto& directory : directories) {
+        const QFileInfo destination(output.filePath(directory.fileName()));
+        if (linked(destination) || inside(directory.absoluteFilePath(), QFileInfo(output.path()))
+            || (destination.exists() && (!destination.isDir() || destination == directory || inside(destination.filePath(), directory))))
             return std::unexpected(error);
-        QTemporaryDir staged(output.filePath(".niijima-map-XXXXXX"));
+        QTemporaryDir staged(output.filePath(".niijima-migration-XXXXXX"));
         const QDir next(staged.filePath("new"));
-        const QDir old(world.absoluteFilePath());
-        if (!staged.isValid() || !copyMapTree(destination.exists() ? QDir(destination.absoluteFilePath()) : old, next)
-            || (destination.exists() && !mergeFtbWorld(old, next)))
+        const QDir old(directory.absoluteFilePath());
+        if (!staged.isValid() || !copyTree(destination.exists() ? QDir(destination.absoluteFilePath()) : old, next))
             return std::unexpected(error);
+        if (destination.exists()) {
+            const bool copied = path == ftbMapPath ? mergeFtbWorld(old, next) : copyTree(old, next);
+            if (!copied)
+                return std::unexpected(error);
+        }
         const auto previous = staged.filePath("old");
         const bool replaced = destination.exists();
         if (replaced && !output.rename(destination.absoluteFilePath(), previous))
@@ -238,7 +257,7 @@ static Result<> migrateMapWorlds(const QString& source, const QString& target)
         if (!output.rename(staged.filePath("new"), destination.absoluteFilePath())) {
             if (replaced && !output.rename(previous, destination.absoluteFilePath())) {
                 staged.setAutoRemove(false);
-                qWarning() << "Cannot restore FTB map world; original kept at" << previous;
+                qWarning() << "Cannot restore migration directory; original kept at" << previous;
             }
             return std::unexpected(error);
         }
@@ -340,7 +359,7 @@ Result<> migrateSettings(const MigrationSource& source, const QString& legacyVer
     }
     std::vector<std::unique_ptr<QSaveFile>> pending;
     QSet<QString> destinations;
-    bool copyMaps = false;
+    QStringList directories;
     bool hasSelection = false;
     for (const auto& rule : rules) {
         const auto entry = rule.toObject();
@@ -348,10 +367,11 @@ Result<> migrateSettings(const MigrationSource& source, const QString& legacyVer
         if (selected && !selected->contains(path))
             continue;
         hasSelection = true;
-        if (entry.value("mode") == "mergeFtbMaps") {
-            if (path != ftbMapPath || copyMaps)
-                return std::unexpected(packError(4001, QStringLiteral("Invalid FTB map rule")));
-            copyMaps = true;
+        const auto mode = entry.value("mode").toString();
+        if (mode == "mergeFtbMaps" || mode == "copyDirectory") {
+            if (path != (mode == "mergeFtbMaps" ? ftbMapPath : schematicsPath) || directories.contains(path))
+                return std::unexpected(packError(4001, QStringLiteral("Invalid directory migration rule: %1").arg(path)));
+            directories.append(path);
             continue;
         }
         auto result = prepareFile(source, legacyVersion, targetDir, rule.toObject(), pending, destinations);
@@ -360,8 +380,8 @@ Result<> migrateSettings(const MigrationSource& source, const QString& legacyVer
     }
     if (!hasSelection)
         return std::unexpected(QStringLiteral("无法读取或写入配置文件"));
-    if (copyMaps) {
-        auto result = migrateMapWorlds(source.gameDir, targetDir);
+    for (const auto& path : directories) {
+        auto result = migrateDirectories(source.gameDir, targetDir, path);
         if (!result)
             return result;
     }

@@ -4,11 +4,12 @@ from contextlib import contextmanager
 import json
 import msvcrt
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 MARKER = "overrides/niijima-pack.json"
 INDEX = "modrinth.index.json"
@@ -40,6 +41,56 @@ def channel_table(table):
     if "channels" not in table:
         return {"cdks": {}, "channels": {"master": table}}
     return table
+
+
+def extend_options_range(source, target, previous, key):
+    """Update the next build's template only for a verified consecutive master release."""
+    if source.parent.name != "build" or source.name not in ("pack-test.zip", "pack.zip"):
+        raise ValueError("not a standard build output")
+    root = source.parent.parent / "pack/overrides"
+    template = root / "niijima-pack.json"
+    raw = template.read_bytes()
+    data = read_json(raw)
+    settings, = [f for f in data["migration"]["files"] if f["path"] == "options.txt" and f["mode"] == "mergeChangedKeys"]
+    ranges = []
+    for rule in settings["defaults"]:
+        if rule.get("channel", "master") != "master":
+            continue
+        for i, item in enumerate(rule.get("fromPackIds", [])):
+            match = re.fullmatch(r"@([1-9]\d*)-([1-9]\d*)", item)
+            lo, hi = map(int, match.groups()) if match else (int(item), int(item))
+            if not 0 < lo <= hi < int(key):
+                raise ValueError("invalid or non-advancing range")
+            if hi == int(key) - 1:
+                ranges.append((rule, i, lo))
+    if len(ranges) != 1:
+        raise ValueError("no unique range ending at the preceding pack-id")
+    rule, index, start = ranges[0]
+    name = rule["file"]
+    if not re.fullmatch(r"ashbill/migration/options\.txt\.defaults\.\d+", name):
+        raise ValueError("unexpected baseline path")
+
+    # Only CRLF/LF may differ. Compare actual registered ZIPs after test overrides.
+    baseline = (root / name).read_bytes().replace(b"\r\n", b"\n")
+    for path, expected in ((previous, str(int(key) - 1)), (target, key)):
+        with ZipFile(path) as archive:
+            marker = read_json(archive.read(MARKER))
+            if marker.get("channel", "master") != "master" or marker.get("pack-id") != expected:
+                raise ValueError("distribution ID mismatch")
+            if not baseline or archive.read("overrides/options.txt").replace(b"\r\n", b"\n") != baseline:
+                raise ValueError(f"options.txt differs from {name} at pack-id {expected}")
+            if path == target and (marker.get("migration") != data["migration"]
+                                   or archive.read("overrides/" + name).replace(b"\r\n", b"\n") != baseline):
+                raise ValueError("build and working template differ")
+
+    rule["fromPackIds"][index] = f"@{start}-{key}"
+    with tempfile.TemporaryDirectory(dir=root) as staging:
+        tmp = Path(staging) / template.name
+        tmp.write_bytes(encode(data).replace(b"\n", b"\r\n" if b"\r\n" in raw else b"\n"))
+        if template.read_bytes() != raw:
+            raise ValueError("template edited during registration")
+        os.replace(tmp, template)
+    print(f"Migration defaults: {name} verified through master/{key} for the next build")
 
 
 def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None):
@@ -116,6 +167,15 @@ def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None)
                     tmp = Path(staging) / "latest.json"
                     tmp.write_bytes(encode(index))
                     os.replace(tmp, path)
+        if channel == "master" and not matches:
+            try:
+                prior = entries.get(str(int(key) - 1))
+                if not prior or Path(prior["file"]).name != prior["file"]:
+                    raise ValueError("preceding release unavailable")
+                extend_options_range(source, target, packs / prior["file"], key)
+            except (OSError, BadZipFile, KeyError, ValueError, TypeError) as exc:
+                print(f"WARNING: master/{key} registered, migration range unchanged: {exc}. "
+                      "Check the released options.txt and update niijima-pack.json manually.")
     print(f"{channel} pack-id {key}: {target}")
 
 

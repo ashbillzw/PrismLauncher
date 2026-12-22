@@ -5,6 +5,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QPainter>
 #include <QPointer>
 #include <QPauseAnimation>
@@ -122,6 +123,54 @@ private slots:
         check(QStringLiteral("启动游戏"), true, false);
         state.installed = false;
         check(QStringLiteral("下载游戏"), true, false);
+    }
+
+    void homeRetryAndExitWhileMinimized()
+    {
+        if (QGuiApplication::platformName() != QStringLiteral("offscreen"))
+            QSKIP("Requires offscreen Qt. No desktop focus or real account is needed.");
+        QWidget home;
+        auto* button = Niijima::makeHomePrimary(&home);
+        QSignalSpy clicks(button, &QPushButton::clicked);
+        Niijima::HomeLaunchState state;
+        state.installed = true;
+        Niijima::refreshHomePrimary(button, state);
+        home.show();
+        const auto width = button->sizeHint().width();
+        const auto press = [&](const QString& text, int expectedClicks) {
+            Niijima::refreshHomePrimary(button, state);
+            QCOMPARE(button->text(), text);
+            QCOMPARE(button->sizeHint().width(), width);
+            button->click();
+            QCOMPARE(clicks.count(), expectedClicks);
+        };
+
+        // No real launch slot is connected. Count accepted actions across cancellation and retry.
+        press(QStringLiteral("启动游戏"), 1);
+        state.loggingIn = true;
+        press(QStringLiteral("正在启动"), 1);
+        state.loggingIn = false;
+        press(QStringLiteral("启动游戏"), 2);
+        state.controllerActive = true;
+        state.running = true;
+        press(QStringLiteral("正在启动"), 2); // No JVM PID yet.
+        state.pid = 321;
+        Niijima::finishHomeHandoff(&home, false);
+        QVERIFY(!home.isMinimized());
+        press(QStringLiteral("打开控制台"), 3);
+        Niijima::finishHomeHandoff(&home, true);
+        QVERIFY(home.isMinimized());
+
+        // A process can exit before its launch controller and PID are cleared.
+        state.running = false;
+        Niijima::refreshHomePrimary(button, state);
+        QVERIFY(!button->isEnabled() && !button->property("running").toBool());
+        state.controllerActive = false;
+        Niijima::refreshHomePrimary(button, state);
+        QVERIFY(home.isMinimized()); // Refreshing the action must not steal focus.
+        QVERIFY(!button->property("running").toBool());
+        home.showNormal();
+        press(QStringLiteral("启动游戏"), 4);
     }
 
     void minimizeOnlyAfterHandoff()

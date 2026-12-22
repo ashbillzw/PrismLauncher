@@ -309,6 +309,7 @@ class Application : public QApplication {
     QString m_detectedSDLPath;
     QString m_testPackId;
     QString m_testRunDir;
+    QString m_automationDemo;
     QString m_instanceIdToLaunch;
     QString m_serverToJoin;
     QString m_worldToJoin;

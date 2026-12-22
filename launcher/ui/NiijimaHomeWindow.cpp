@@ -47,6 +47,7 @@
 #include "minecraft/auth/MinecraftAccount.h"
 #include "niijima/PackIndex.h"
 #include "niijima/InstalledPacks.h"
+#include "niijima/HomeLaunchState.h"
 #include "settings/Setting.h"
 #include "settings/SettingsObject.h"
 #include "ui/widgets/NiijimaInstallStatus.h"
@@ -406,8 +407,7 @@ NiijimaHomeWindow::NiijimaHomeWindow(QWidget* parent) : QWidget(parent)
     secondaryActions->addStretch();
     secondaryActions->addWidget(m_packVersion, 0, Qt::AlignRight | Qt::AlignBottom);
     actions->addWidget(secondary, 0, Qt::AlignBottom);
-    m_primary = new HomePrimaryButton(body);
-    m_primary->setObjectName("primary");
+    m_primary = Niijima::makeHomePrimary(body);
     secondary->setFixedHeight(m_primary->sizeHint().height());
     connect(m_primary, &QPushButton::clicked, this, &NiijimaHomeWindow::primaryAction);
     actions->addWidget(m_primary, 0, Qt::AlignBottom);
@@ -740,31 +740,54 @@ void NiijimaHomeWindow::refreshPrimaryAction()
     selectLatestInstance();
     refreshPackVersion();
     auto* instance = APPLICATION->instances()->getInstanceById(m_selectedInstance);
-    bool launching = false;
-    bool running = false;
+    Niijima::HomeLaunchState state;
+    state.loading = m_update.loading;
+    state.update = updateAvailable();
+    state.installed = instance != nullptr;
     if (instance) {
         connect(instance, &BaseInstance::launchTaskChanged, this, &NiijimaHomeWindow::refreshPrimaryAction, Qt::UniqueConnection);
         auto* task = instance->getLaunchTask();
         if (task)
             connect(task, &LaunchTask::readyForLaunch, this, &NiijimaHomeWindow::refreshPrimaryAction, Qt::UniqueConnection);
         auto* controller = APPLICATION->launchController(instance->id());
-        launching = m_loginInstance == instance->id() || (controller && !controller->isFinished());
-        running = instance->isRunning() && task && task->pid() > 0;
+        state.loggingIn = m_loginInstance == instance->id();
+        state.controllerActive = controller && !controller->isFinished();
+        state.running = instance->isRunning();
+        state.pid = task ? task->pid() : 0;
     }
-    const bool update = updateAvailable();
-    m_primary->setText(m_update.loading ? QStringLiteral("加载中")
-                                       : update ? QStringLiteral("更新游戏")
-                                                : running ? QStringLiteral("打开控制台")
-                                                          : launching ? QStringLiteral("正在启动")
-                                                                      : instance ? QStringLiteral("启动游戏") : QStringLiteral("下载游戏"));
-    m_primary->setEnabled(!m_update.loading && (update || !launching || running));
-    const bool console = running && !update && !m_update.loading;
-    if (m_primary->property("running").toBool() != console) {
-        m_primary->setProperty("running", console);
-        m_primary->style()->unpolish(m_primary);
-        m_primary->style()->polish(m_primary);
-        m_primary->update();
+    Niijima::refreshHomePrimary(m_primary, state);
+}
+
+QPushButton* Niijima::makeHomePrimary(QWidget* parent)
+{
+    auto* button = new HomePrimaryButton(parent);
+    button->setObjectName("primary");
+    return button;
+}
+
+void Niijima::refreshHomePrimary(QPushButton* button, const HomeLaunchState& state)
+{
+    const bool launching = state.loggingIn || state.controllerActive;
+    const bool running = state.running && state.pid > 0;
+    button->setText(state.loading ? QStringLiteral("加载中")
+                    : state.update ? QStringLiteral("更新游戏")
+                    : running ? QStringLiteral("打开控制台")
+                    : launching ? QStringLiteral("正在启动")
+                    : state.installed ? QStringLiteral("启动游戏") : QStringLiteral("下载游戏"));
+    button->setEnabled(!state.loading && (state.update || !launching || running));
+    const bool console = running && !state.update && !state.loading;
+    if (button->property("running").toBool() != console) {
+        button->setProperty("running", console);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+        button->update();
     }
+}
+
+void Niijima::finishHomeHandoff(QWidget* home, bool focusTransferred)
+{
+    if (focusTransferred && home->isVisible())
+        home->showMinimized();
 }
 
 void NiijimaHomeWindow::watchGameWindow(MinecraftInstance* instance)
@@ -795,8 +818,7 @@ void NiijimaHomeWindow::watchGameWindow(MinecraftInstance* instance)
         timer->stop();
         timer->deleteLater();
 
-        if (Niijima::handoffStartupFocus(search.window, search.pid) && isVisible())
-            showMinimized();
+        Niijima::finishHomeHandoff(this, Niijima::handoffStartupFocus(search.window, search.pid));
     });
     timer->start(500);
 #else

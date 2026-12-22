@@ -12,7 +12,12 @@ import static org.objectweb.asm.Opcodes.*;
 
 /** Forge shows its first window before Minecraft mixins are available. */
 public final class BackgroundAgent {
-    public static void premain(String args, final Instrumentation instrumentation) {
+    public static void premain(String args, final Instrumentation instrumentation) throws Exception {
+        String demo = System.getProperty("niijima.automationDemo");
+        if (demo != null) {
+            AutomationDemo.install(instrumentation, demo);
+            return; // Do not show even the early Forge window in the unattended demo.
+        }
         if (!Boolean.getBoolean("niijima.background")) return;
         instrumentation.addTransformer(new ClassFileTransformer() {
             @Override

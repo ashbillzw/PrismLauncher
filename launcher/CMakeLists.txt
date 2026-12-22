@@ -56,6 +56,7 @@ set(CORE_SOURCES
     niijima/StartupFocusWin.h
     niijima/TestInstall.cpp
     niijima/HomeUpdateState.h
+    niijima/HomeLaunchState.h
     niijima/PackIndex.h
     niijima/PackIndex.cpp
     niijima/LocalTest.h

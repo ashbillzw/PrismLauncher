@@ -75,6 +75,15 @@ public final class StandardLauncher extends AbstractLauncher {
 
     @Override
     public void launch() throws Throwable {
+        if (System.getProperty("niijima.automationDemo") != null) {
+            if (!Boolean.getBoolean("niijima.demoGuard") || !gameArgs.contains("--demo")
+                    || !gameArgs.contains("--disableMultiplayer") || serverAddress != null || worldName != null)
+                throw new IllegalStateException("Restricted automation demo required");
+            for (String arg : gameArgs) {
+                if (arg.startsWith("--server") || arg.startsWith("--quickPlay") || arg.startsWith("--port"))
+                    throw new IllegalArgumentException("No direct join during automation");
+            }
+        }
         // window size, title and state
         gameArgs.add("--width");
         gameArgs.add(Integer.toString(width));

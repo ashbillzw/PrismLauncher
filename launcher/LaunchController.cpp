@@ -279,6 +279,19 @@ QString LaunchController::askOfflineName(const QString& playerName, bool* ok)
 
 void LaunchController::login()
 {
+    if (m_instance->property("niijimaAutomationDemo").isValid()) {
+        if (m_wantedLaunchMode != LaunchMode::Demo || m_accountToUse || m_targetToJoin || m_profiler ||
+            !m_instance->property("niijimaBackground").toBool()) {
+            emitFailed(tr("Invalid automation demo launch"));
+            return;
+        }
+        const auto name = QStringLiteral("NiijimaTest");
+        m_actualLaunchMode = LaunchMode::Demo;
+        m_session = std::make_shared<AuthSession>();
+        m_session->MakeDemo(name, MinecraftAccount::uuidFromUsername(name).toString(QUuid::Id128));
+        launchInstance();
+        return;
+    }
     decideAccount();
 
     LaunchDecision decision = decideLaunchMode();
@@ -373,7 +386,8 @@ void LaunchController::launchInstance()
     Q_ASSERT(m_session.get() != nullptr);
 
     if (!m_instance->reloadSettings()) {
-        QMessageBox::critical(m_parentWidget, tr("Error!"), tr("Couldn't load the instance profile."));
+        if (!m_instance->property("niijimaAutomationDemo").isValid())
+            QMessageBox::critical(m_parentWidget, tr("Error!"), tr("Couldn't load the instance profile."));
         emitFailed(tr("Couldn't load the instance profile."));
         return;
     }
@@ -386,7 +400,7 @@ void LaunchController::launchInstance()
 
     const auto* console = qobject_cast<InstanceWindow*>(m_parentWidget.data());
     const auto showConsole = m_instance->settings()->get("ShowConsole").toBool();
-    if (!console && showConsole) {
+    if (!console && showConsole && !m_instance->property("niijimaAutomationDemo").isValid()) {
         APPLICATION->showInstanceWindow(m_instance);
     }
     connect(m_launcher, &LaunchTask::readyForLaunch, this, &LaunchController::readyForLaunch);
@@ -473,6 +487,10 @@ void LaunchController::onSucceeded()
 
 void LaunchController::onFailed(QString reason)
 {
+    if (m_instance->property("niijimaAutomationDemo").isValid()) {
+        emitFailed(std::move(reason));
+        return;
+    }
     const bool javaInstallFailed = BuildConfig.LAUNCHER_APPID == QStringLiteral("com.ashbill.NiijimaLauncher")
                                    && qobject_cast<AutoInstallJava*>(m_launcher->failedStep());
     if (javaInstallFailed || m_instance->settings()->get("ShowConsoleOnError").toBool()) {
@@ -488,6 +506,10 @@ void LaunchController::onFailed(QString reason)
 
 void LaunchController::onProgressRequested(Task* task) const
 {
+    if (m_instance->property("niijimaAutomationDemo").isValid()) {
+        m_launcher->proceed();
+        return;
+    }
     ProgressDialog progDialog(m_parentWidget);
     progDialog.showSkipButton();
     m_launcher->proceed();

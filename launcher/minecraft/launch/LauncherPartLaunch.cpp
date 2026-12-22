@@ -46,6 +46,7 @@
 #ifdef Q_OS_WIN
 #include "MMCZip.h"
 #include "niijima/StartupFocusWin.h"
+#include <QCryptographicHash>
 #endif
 
 #if defined(Q_OS_LINUX) && defined(ENABLE_GAMEMODE)
@@ -102,9 +103,22 @@ void LauncherPartLaunch::executeTask()
     if (instance->property("niijimaBackground").toBool()) {
         // An older NewLaunch.jar without Premain-Class would abort the JVM.
         auto manifest = MMCZip::ArchiveReader(jarPath).readFile("META-INF/MANIFEST.MF");
-        if (manifest && manifest.value().contains("Premain-Class: org.prismlauncher.BackgroundAgent"))
+        if (manifest && manifest.value().contains("Premain-Class: org.prismlauncher.BackgroundAgent")) {
+            const auto request = instance->property("niijimaAutomationDemo").toByteArray();
+            if (!request.isEmpty()) {
+                if (m_targetToJoin || !m_session || m_session->launchMode != LaunchMode::Demo ||
+                    !manifest.value().contains("Niijima-Demo-Windows: 1")) {
+                    emitFailed(tr("Restricted demo agent required"));
+                    return;
+                }
+                args << "-Dniijima.automationDemo=" + QString::fromLatin1(QCryptographicHash::hash(request, QCryptographicHash::Sha256).toHex());
+                args << "-Dniijima.automationSeconds=" + instance->property("niijimaDemoSeconds").toString();
+            }
             args << "-javaagent:" + FS::getPathNameInLocal8bit(jarPath);
-        else
+        } else if (instance->property("niijimaAutomationDemo").isValid()) {
+            emitFailed(tr("Missing automation demo agent"));
+            return;
+        } else
             qWarning() << "NewLaunch.jar lacks the early background-window agent";
     }
 #endif
@@ -192,7 +206,7 @@ void LauncherPartLaunch::on_state(LoggedProcess::State state)
         }
         case LoggedProcess::Finished: {
             auto* instance = m_parent->instance();
-            if (instance->settings()->get("CloseAfterLaunch").toBool()) {
+            if (instance->settings()->get("CloseAfterLaunch").toBool() && !instance->property("niijimaAutomationDemo").isValid()) {
                 APPLICATION->showMainWindow();
             }
 

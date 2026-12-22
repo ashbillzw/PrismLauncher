@@ -111,6 +111,7 @@
 
 #include "InstanceList.h"
 #include "niijima/TestInstall.h"
+#include <QUuid>
 #include "niijima/PackIndex.h"
 #include "MTPixmapCache.h"
 
@@ -337,6 +338,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
           { { "a", "profile" }, "Use the account specified by its profile name (only valid in combination with --launch)", "profile" },
           { { "o", "offline" }, "Launch offline, with given player name (only valid in combination with --launch)", "offline" },
           { "install-test", "Install a pinned local Niijima test release into a new instance", "pack-id" },
+          { "automation-demo", "Run fixed local tests in demo mode (Windows only)", "request-uuid" },
           { "test-result-dir", "Existing directory for the installation result", "directory" },
           { "alive", "Write a small '" + g_liveCheckFile + "' file after the launcher starts" },
           { "show-window", "Show the main launcher window (useful in combination with --launch)" },
@@ -349,6 +351,19 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     parser.addVersionOption();
 
     parser.process(arguments());
+
+    if (parser.isSet("automation-demo")) {
+        m_automationDemo = parser.value("automation-demo");
+        const QUuid id(m_automationDemo);
+        if (id.isNull() || id.toString(QUuid::WithoutBraces) != m_automationDemo ||
+            parser.optionNames().size() != 3 || !parser.positionalArguments().isEmpty() ||
+            parser.value("launch").isEmpty() || !parser.isSet("dir") || !QFileInfo(parser.value("dir")).isDir() ||
+            QDir(parser.value("dir")).exists("accounts.json")) {
+            std::cerr << "Automation demo requires exactly --dir, --launch and a fresh --automation-demo UUID\n";
+            m_status = Application::Failed;
+            return;
+        }
+    }
 
     if (parser.isSet("install-test") || parser.isSet("test-result-dir")) {
         m_testPackId = parser.value("install-test");
@@ -485,6 +500,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_peerInstance = new LocalPeer(this, appID);
         connect(m_peerInstance, &LocalPeer::messageReceived, this, &Application::messageReceived);
         if (m_peerInstance->isClient()) {
+            if (!m_automationDemo.isEmpty()) {
+                std::cerr << "Automation demo needs an isolated launcher process\n";
+                m_status = Application::Failed;
+                return;
+            }
             bool sentMessage = false;
             int timeout = 2000;
 
@@ -1344,7 +1364,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     }
 
     // the setup wizard applies the selected theme itself before it is shown
-    if (m_testPackId.isEmpty() && !createSetupWizard()) {
+    if (m_testPackId.isEmpty() && m_automationDemo.isEmpty() && !createSetupWizard()) {
         m_themeManager->applyCurrentlySelectedTheme(true);
     }
     performMainStartupAction();
@@ -1487,6 +1507,15 @@ void Application::performMainStartupAction()
         Niijima::installTest(m_testPackId, m_testRunDir, true);
         return;
     }
+    if (!m_automationDemo.isEmpty()) {
+        auto* instance = instances()->getInstanceById(m_instanceIdToLaunch);
+        if (!instance || !instance->canLaunch() || !Niijima::prepareAutomationDemo(instance, m_automationDemo) ||
+            !launch(instance, LaunchMode::Demo)) {
+            qCritical() << "Refusing invalid automation demo request";
+            QTimer::singleShot(0, this, [] { QCoreApplication::exit(2); });
+        }
+        return;
+    }
     if (!m_instanceIdToLaunch.isEmpty()) {
         auto* inst = instances()->getInstanceById(m_instanceIdToLaunch);
         if (inst) {
@@ -1574,6 +1603,8 @@ Application::~Application()
 
 void Application::messageReceived(const QByteArray& message)
 {
+    if (!m_automationDemo.isEmpty())
+        return;
     ApplicationMessage received;
     auto res = received.parse(message);
     if (!res) {

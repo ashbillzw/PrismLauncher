@@ -812,6 +812,8 @@ QStringList MinecraftInstance::processMinecraftArgs(AuthSessionPtr session, Mine
 
         if (session->launchMode == LaunchMode::Demo) {
             args << "--demo";
+            if (property("niijimaAutomationDemo").isValid())
+                args << "--disableMultiplayer";
         }
     }
 

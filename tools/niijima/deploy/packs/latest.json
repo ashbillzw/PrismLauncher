@@ -760,6 +760,10 @@
       "200": {
         "version": "1.6.test0203",
         "file": "新岛铁道 v1.6.test0203.zip"
+      },
+      "201": {
+        "version": "1.6.test0204",
+        "file": "新岛铁道 v1.6.test0204.zip"
       }
     },
     "admin": {},

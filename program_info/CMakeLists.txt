@@ -100,6 +100,10 @@ SectionEnd
 endif()
 
 if(Launcher_NIIJIMA_BRANDING)
+    set(niijima_version_file "${CMAKE_CURRENT_SOURCE_DIR}/../launcher/resources/niijima/version.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${niijima_version_file}")
+    file(READ "${niijima_version_file}" niijima_version_json)
+    string(JSON Niijima_DISPLAY_VERSION GET "${niijima_version_json}" version)
     configure_file(win_install_niijima.nsi.in win_install.nsi @ONLY)
 else()
     configure_file(win_install.nsi.in win_install.nsi @ONLY)

@@ -110,7 +110,8 @@ void InstanceImportTask::executeTask()
         m_archivePath = m_sourceUrl.toLocalFile();
         processZipPack();
     } else {
-        setStatus(tr("Downloading modpack:\n%1").arg(m_sourceUrl.toString()));
+        if (!m_niijimaRelease)
+            setStatus(tr("Downloading modpack:\n%1").arg(m_sourceUrl.toString()));
 
         downloadFromUrl();
     }
@@ -171,7 +172,8 @@ void InstanceImportTask::processZipPack()
 {
     setProgressFraction(0.6);
     emit extractingPack();
-    setStatus(tr("Attempting to determine instance type"));
+    setStatus(m_niijimaRelease ? Niijima::releaseText("正在检查整合包…", "Checking the modpack…", "Mod パックを確認中…")
+                               : tr("Attempting to determine instance type"));
     QDir extractDir(m_stagingPath);
     qDebug() << "Attempting to create instance from" << m_archivePath;
 
@@ -229,7 +231,8 @@ void InstanceImportTask::processZipPack()
         emitFailed(installFailure(InstallFailure::Archive, tr("Archive does not contain a recognized modpack type.")));
         return;
     }
-    setStatus(tr("Extracting modpack"));
+    setStatus(m_niijimaRelease ? Niijima::releaseText("正在解压整合包…", "Extracting the modpack…", "Mod パックを展開中…")
+                               : tr("Extracting modpack"));
 
     // make sure we extract just the pack
     auto zipTask = makeShared<MMCZip::ExtractZipTask>(m_archivePath, extractDir, root, m_niijimaRelease);

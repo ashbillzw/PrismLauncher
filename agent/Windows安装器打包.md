@@ -3,6 +3,16 @@
 **2026-12-28 · 网站发行名**。NSIS 的 `NiijimaLauncher-Setup.exe` 是本地构建产物。官网发布时，显示版本取自内含的启动器，安装器修订号独立递增，按[统一主表](整合包版本索引.md)准备 `新岛启动器 v1.0-r3.exe` 等发行副本。网页只读 `launcher.installer`，不可使用自更新 ZIP 代替安装器。下方旧文件名保留作历史记录。
 
 
+## 2026-12-28 · v1.0.beta01 本机构建
+
+启动器标题、安装器 ProductVersion 文本和安装时写入的 DisplayVersion 共用 `launcher/resources/niijima/version.json` 的 `version`。自更新只比较 `id`。本轮本地候选为启动器 r3、安装器 r4，基于官网已发布的启动器 r2、安装器 r3。登记安装器用 `--launcher-installer 4 "<安装器>" --launcher-update-id 3`，切换主表前重新核对编号与基线。
+
+安装后、完成前的第 5 步提供两个可选外链。源码固定指向 `/v3/source/`，站内按整合包、Yukisaki、启动器排列。更新下载地址只改整合包仓 `agent/web/niijima/dist/source/index.html`。按已公开版本逐仓导出完整源码，启动器展开锁定的 vcpkg 和 libnbtplusplus 子模块。世界备份沿用 `/v3/backups/#create-cn`。先验证网页及文件可下载，再切换安装器和自更新。安装过程不会自动下载或上传存档。
+
+Release、NiijimaPackIndex 和 NSIS 3.13 通过，解包 46 项与安装清单一致，其中 37 项与更新 ZIP 逐字节一致。三种语言文案和布局做过静态检查，未运行安装向导。候选尚未上传。
+
+同版候选补充了首页安装状态。整合包下载、检查、解压和准备模组后，按实际任务启动依次显示游戏版本、目录、依赖和资源四步。保留旧 FML 检查，只隐藏该行。普通 Prism 导入保持原提示。复验用 QtCore 和原有任务队列模拟正常完成及依赖阶段跳过，三语编号、任务顺序和进度值通过，未运行图形界面。
+
 ## 2026-12-28 安装器 v1.0-r3 已发布
 
 `program_info/win_install_niijima.nsi.in` 的三语欢迎页删去关闭其他应用和重启计算机的通用段落。NSIS 3.13 打包通过。解包后 46 个文件与 r2 安装清单及内容一致，其中 37 个运行文件与自更新 ZIP 相同。未运行安装向导。整合包仓 `scripts/stage_downloads.py` 用 `--launcher-installer 3 "<安装器>" --launcher-update-id 2` 登记，不触发已安装用户更新。

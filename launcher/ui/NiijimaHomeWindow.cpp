@@ -1064,7 +1064,7 @@ void NiijimaHomeWindow::startImport(const QUrl& url)
     m_cancel->setText(QStringLiteral("取消"));
     m_cancel->show();
     m_status->hide();
-    m_installStatus->append(QStringLiteral("正在下载整合包…"));
+    m_installStatus->append(Niijima::releaseText("正在下载整合包…", "Downloading the modpack…", "Mod パックをダウンロード中…"));
     connect(task, &Task::abortStatusChanged, m_cancel, &QWidget::setEnabled);
     connect(task, &Task::abortButtonTextChanged, m_cancel, &QPushButton::setText);
     connect(task, &Task::status, m_installStatus, &NiijimaInstallStatus::append);

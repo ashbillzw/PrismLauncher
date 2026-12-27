@@ -7,6 +7,7 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/MinecraftLoadAndCheck.h"
 #include "minecraft/update/AssetUpdateTask.h"
+#include "minecraft/update/FoldersTask.h"
 #include "minecraft/update/LibrariesTask.h"
 #include "settings/SettingsObject.h"
 #include "tasks/SequentialTask.h"
@@ -171,7 +172,8 @@ void InstanceTask::downloadFiles(MinecraftInstance* inst, bool weightedProgress)
         return;
     }
     auto task = makeShared<SequentialTask>();
-    task->addTask(makeShared<MinecraftLoadAndCheck>(inst, Net::Mode::Online), weightedProgress ? 0 : 1);
+    auto versionCheck = makeShared<MinecraftLoadAndCheck>(inst, Net::Mode::Online);
+    task->addTask(versionCheck, weightedProgress ? 0 : 1);
     for (const auto& t : updateTasks) {
         double weight = 1;
         if (weightedProgress) {
@@ -196,6 +198,23 @@ void InstanceTask::downloadFiles(MinecraftInstance* inst, bool weightedProgress)
         emitSucceeded();
     });
     propagateFromOther(task.get());
+    if (m_niijimaRelease) {
+        // Keep progress and cancellation intact. The home page omits the legacy FML check.
+        disconnect(task.get(), &Task::status, this, &Task::setStatus);
+        auto report = [this](Task* step, const QString& text) {
+            connect(step, &Task::started, this, [this, text] { setStatus(text); });
+        };
+        using Niijima::releaseText;
+        report(versionCheck.get(), releaseText("[1/4] 检查游戏版本", "[1/4] Checking game version", "[1/4] ゲームのバージョンを確認"));
+        for (const auto& step : updateTasks) {
+            if (qobject_cast<FoldersTask*>(step.get()))
+                report(step.get(), releaseText("[2/4] 创建游戏目录", "[2/4] Creating game folder", "[2/4] ゲームフォルダーを作成"));
+            else if (qobject_cast<LibrariesTask*>(step.get()))
+                report(step.get(), releaseText("[3/4] 准备游戏依赖", "[3/4] Preparing game libraries", "[3/4] ライブラリを準備"));
+            else if (qobject_cast<AssetUpdateTask*>(step.get()))
+                report(step.get(), releaseText("[4/4] 准备游戏资源", "[4/4] Preparing game assets", "[4/4] ゲームアセットを準備"));
+        }
+    }
     setDetails(tr("Downloading game files"));
 
     m_gameFilesTask = task;

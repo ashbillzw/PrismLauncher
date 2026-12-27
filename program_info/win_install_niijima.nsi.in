@@ -1,5 +1,6 @@
 ; NiijimaLauncher: per-user installer with independent Windows identities.
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
@@ -35,6 +36,7 @@ InstallDirRegKey HKCU "Software\NiijimaLauncher" "InstallDir"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstallDir
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+Page custom PreservePage
 !define MUI_FINISHPAGE_RUN "$INSTDIR\@Launcher_APP_BINARY_NAME@.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
@@ -56,6 +58,34 @@ LangString DesktopShortcut ${LANG_SIMPCHINESE} "桌面快捷方式"
 LangString DesktopShortcut ${LANG_ENGLISH} "Desktop Shortcut"
 LangString DesktopShortcut ${LANG_JAPANESE} "デスクトップのショートカット"
 
+LangString PreserveTitle ${LANG_SIMPCHINESE} "协助保存新島鉃道"
+LangString PreserveTitle ${LANG_ENGLISH} "Help preserve Niijima Railways"
+LangString PreserveTitle ${LANG_JAPANESE} "新島鉃道の保存にご協力ください"
+
+LangString SourceHeading ${LANG_SIMPCHINESE} "保存项目源码"
+LangString SourceHeading ${LANG_ENGLISH} "Save the project source code"
+LangString SourceHeading ${LANG_JAPANESE} "プロジェクトのソースコードを保存する"
+LangString SourceNote ${LANG_SIMPCHINESE} "为避免新島鉃道项目因个人变故中断，也为避免遭遇类似 PCL 事件的情况，请您考虑在本地保存一份新島鉃道项目的各组件源码。"
+LangString SourceNote ${LANG_ENGLISH} "Please keep a local copy of each component's source code so Niijima Railways can continue if my circumstances change or an incident like PCL's occurs."
+LangString SourceNote ${LANG_JAPANESE} "私個人の事情や PCL と同じような出来事で新島鉃道が途絶えることのないよう、各コンポーネントのソースコードをお手元に保存していただければ幸いです。"
+LangString SourceLink ${LANG_SIMPCHINESE} "前往下载 ↗"
+LangString SourceLink ${LANG_ENGLISH} "Go to downloads ↗"
+LangString SourceLink ${LANG_JAPANESE} "ダウンロードページへ ↗"
+
+LangString WorldHeading ${LANG_SIMPCHINESE} "保存世界存档"
+LangString WorldHeading ${LANG_ENGLISH} "Save a world backup"
+LangString WorldHeading ${LANG_JAPANESE} "ワールドデータを保存する"
+LangString WorldNote ${LANG_SIMPCHINESE} "如果您的磁盘空间充裕，也请考虑保存一份世界存档备份，帮助应对服务器意外的数据丢失。"
+LangString WorldNote ${LANG_ENGLISH} "If you have enough disk space, please also consider keeping a world backup to help us recover from unexpected data loss on the server."
+LangString WorldNote ${LANG_JAPANESE} "ディスク容量に余裕があれば、サーバーのデータが万一失われたときに備えて、ワールドのバックアップも保存していただけると助かります。"
+LangString WorldLink ${LANG_SIMPCHINESE} "前往下载世界备份 ↗"
+LangString WorldLink ${LANG_ENGLISH} "Go to world backups ↗"
+LangString WorldLink ${LANG_JAPANESE} "ワールドのバックアップ一覧へ ↗"
+
+LangString PreserveThanks ${LANG_SIMPCHINESE} "感激不尽。"
+LangString PreserveThanks ${LANG_ENGLISH} "Thank you very much."
+LangString PreserveThanks ${LANG_JAPANESE} "心より感謝いたします。"
+
 LangString PrismFolderConflict ${LANG_SIMPCHINESE} "此文件夹已安装 Prism Launcher，请选择其他文件夹。"
 LangString PrismFolderConflict ${LANG_ENGLISH} "This folder contains official Prism Launcher. Choose a separate NiijimaLauncher installation folder."
 LangString PrismFolderConflict ${LANG_JAPANESE} "このフォルダーには Prism Launcher がインストールされています。別のフォルダーを選択してください。"
@@ -70,7 +100,49 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "@Launcher_DisplayName@"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "@Launcher_DisplayName@ Installer"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "@Launcher_Copyright@"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "@Launcher_VERSION_NAME4@"
-VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "@Launcher_VERSION_NAME4@"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "@Niijima_DISPLAY_VERSION@"
+
+; Both links are optional. No downloads or network checks during installation.
+Function PreservePage
+  !insertmacro MUI_HEADER_TEXT "$(PreserveTitle)" ""
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 10u "$(SourceHeading)"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $mui.Header.Text.Font 0
+  ${NSD_CreateLabel} 0 11u 100% 29u "$(SourceNote)"
+  Pop $0
+  ${NSD_CreateButton} 0 41u 120u 15u "$(SourceLink)"
+  Pop $0
+  ${NSD_OnClick} $0 OpenSources
+
+  ${NSD_CreateLabel} 0 61u 100% 10u "$(WorldHeading)"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $mui.Header.Text.Font 0
+  ${NSD_CreateLabel} 0 72u 100% 28u "$(WorldNote)"
+  Pop $0
+  ${NSD_CreateButton} 0 101u 120u 15u "$(WorldLink)"
+  Pop $0
+  ${NSD_OnClick} $0 OpenWorldBackups
+
+  ${NSD_CreateLabel} 0 119u 100% 20u "$(PreserveThanks)$\r$\n—— AshBill"
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function OpenSources
+  Pop $0
+  ExecShell "open" "https://mc.ashbill.com/v3/source/"
+FunctionEnd
+
+Function OpenWorldBackups
+  Pop $0
+  ExecShell "open" "https://mc.ashbill.com/v3/backups/#create-cn"
+FunctionEnd
 
 Function ValidateInstallDir
   ; Shared Qt DLLs make mixing a fork into an official Prism directory unsafe.
@@ -94,7 +166,7 @@ Section "@Launcher_DisplayName@" Core
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '$\"$INSTDIR\uninstall.exe$\" /S'
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "AshBill"
-  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "@Launcher_VERSION_NAME@"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "@Niijima_DISPLAY_VERSION@"
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2

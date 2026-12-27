@@ -15,6 +15,7 @@
 #include "modplatform/helpers/OverrideUtils.h"
 
 #include "niijima/InstalledPacks.h"
+#include "niijima/PackError.h"
 
 #include "net/ChecksumValidator.h"
 
@@ -319,7 +320,8 @@ void ModrinthCreationTask::createInstance()
     });
     connect(downloadMods.get(), &NetJob::stepProgress, this, &ModrinthCreationTask::propagateStepProgress);
 
-    setStatus(tr("Downloading mods..."));
+    setStatus(m_niijimaRelease ? Niijima::releaseText("正在准备模组…", "Preparing mods…", "Mod を準備中…")
+                               : tr("Downloading mods..."));
     m_task = downloadMods;
     setAbortable(true);
     downloadMods->start();

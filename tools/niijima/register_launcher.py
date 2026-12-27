@@ -35,16 +35,18 @@ def runtime_files(root):
 def register_launcher(runtime, packs, registry=REPO_INDEX, config=None, version_file=VERSION):
     version = read_json(version_file.read_bytes())
     key, label = version["id"], version["version"]
-    if not re.fullmatch(r"[1-9][0-9]*", key) or int(key) >= 2**64 or not isinstance(label, str) or not label.strip():
+    if not re.fullmatch(r"[1-9][0-9]*", key) or int(key) >= 2**64 or not isinstance(label, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]*", label):
         raise ValueError("Invalid launcher version")
     verify = integrity_enabled(config, packs)
     packs.mkdir(parents=True, exist_ok=True)
     registry.parent.mkdir(parents=True, exist_ok=True)
     paths = list(dict.fromkeys([registry.resolve(), (packs / "latest.json").resolve()]))
-    target = packs / f"launcher-{key}.zip"
     with registration_lock(paths), tempfile.TemporaryDirectory(dir=packs) as work:
         tables = load_tables(paths)
         entries = history(tables)
+        legacy = f"launcher-{key}.zip"
+        name = f"新岛启动器 v{label}-r{key}.zip"
+        target = packs / (legacy if entries.get(key, {}).get("file") == legacy else name)
         if key not in entries and int(key) <= max(map(int, entries), default=0):
             raise ValueError("Launcher ID must advance")
         if key in entries and (entries[key]["version"] != label or entries[key]["file"] != target.name):

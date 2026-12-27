@@ -63,7 +63,9 @@ class Releases(unittest.TestCase):
         self.assertEqual(list(data["launcher"]), ["5"])
         for record in [data["channels"]["master"]["5"], data["channels"]["admin"]["1"], data["launcher"]["5"]]:
             self.assertEqual(record["sha256"], file_hash(self.packs / record["file"]))
-        with ZipFile(self.packs / "launcher-5.zip") as archive:
+        self.assertEqual(data["channels"]["admin"]["1"]["file"], "新岛铁道 v1.2.a.zip")
+        self.assertEqual(data["launcher"]["5"]["file"], "新岛启动器 v1.0-r5.zip")
+        with ZipFile(self.packs / data["launcher"]["5"]["file"]) as archive:
             self.assertEqual(archive.namelist(), [EXE])
         with ZipFile(self.packs / data["channels"]["admin"]["1"]["file"]) as archive:
             self.assertEqual(read_json(archive.read(MARKER)), {"channel": "admin", "pack-id": "1"})
@@ -72,6 +74,31 @@ class Releases(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.launcher()
         self.assertEqual(read_json(self.index.read_bytes()), data)
+
+    def test_prior_names_and_downloads_survive_retry(self):
+        self.registry = self.index
+        self.pack("1.6.a", "admin")
+        self.launcher()
+        data = read_json(self.index.read_bytes())
+        for entry, name in [(data["channels"]["admin"]["1"], "admin-新岛铁道 v1.6.a.zip"),
+                            (data["launcher"]["5"], "launcher-5.zip")]:
+            (self.packs / entry["file"]).rename(self.packs / name)
+            entry["file"] = name
+        data["downloads"] = {"pcl": {"42": {"file": "prior.zip"}}}
+        self.index.write_bytes(encode(data))
+        self.pack("1.6.a", "admin")
+        self.launcher()
+        self.assertEqual(read_json(self.index.read_bytes()), data)
+
+    def test_download_formats_are_not_launcher_packs(self):
+        source = self.root / "index.zip"
+        with ZipFile(source, "w") as archive:
+            archive.writestr(INDEX, encode({"versionId": "1.6.a", "files": [{"path": "mod.jar"}]}))
+            archive.writestr(MARKER, b"{}")
+        for channel in ("master", "admin", "pcl", "fcl", "modrinth"):
+            with self.assertRaises(ValueError):
+                register(source, self.packs, self.registry, channel)
+        self.assertFalse(self.index.exists())
 
     def test_reject_conflicting_digest_before_publishing(self):
         self.registry.write_bytes(encode({"launcher": {"5": {"version": "1.0", "file": "launcher-5.zip", "sha256": "0" * 64}}}))

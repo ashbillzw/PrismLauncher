@@ -172,7 +172,12 @@ def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None,
     if channel == "ashbill":
         channel = "admin"
     with ZipFile(source) as archive:
-        version = read_json(archive.read(INDEX))["versionId"]
+        manifest = read_json(archive.read(INDEX))
+        version = manifest["versionId"]
+        if channel in ("master", "admin") and manifest.get("files"):
+            raise ValueError("Launcher channels require a full ZIP")
+        if channel in ("master", "admin") and str(version).endswith(".a") != (channel == "admin"):
+            raise ValueError("Administrator suffix does not match the channel")
         if archive.namelist().count(MARKER) != 1:
             raise ValueError("Expected one Niijima pack marker")
         metadata = read_json(archive.read(MARKER))
@@ -181,16 +186,22 @@ def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None,
             raise ValueError("Missing or invalid Niijima pack marker")
     if not channel or not all(c.isascii() and (c.isalnum() or c in "-_") for c in channel):
         raise ValueError("Invalid channel name")
-    filename = ("" if channel == "master" else f"{channel}-") + f"新岛铁道 v{version}.zip"
+    if channel.lower() in ("pcl", "fcl", "modrinth", "admin-pcl", "pcl-admin"):
+        raise ValueError("This format is not a launcher channel")
+    filename = ("" if channel in ("master", "admin") else f"{channel}-") + f"新岛铁道 v{version}.zip"
     if not isinstance(version, str) or not version.strip() or any(c in '<>:"/\\|?*' or ord(c) < 32 for c in version):
         raise ValueError("Invalid versionId for a ZIP filename")
-    target = packs / filename
-    if target.resolve() == source.resolve():
-        raise ValueError("Source ZIP must be separate from distribution ZIP")
     paths = list(dict.fromkeys([registry.resolve(), (packs / "latest.json").resolve()]))
     with registration_lock(paths), tempfile.TemporaryDirectory(dir=packs) as work:
         tables = load_tables(paths)
         entries = history(tables, channel)
+        # A retry of an older admin release must keep its registered URL.
+        if channel == "admin" and any(r["version"] == version and r["file"] == "admin-" + filename
+                                      for r in entries.values()):
+            filename = "admin-" + filename
+        target = packs / filename
+        if target.resolve() == source.resolve():
+            raise ValueError("Source ZIP must be separate from distribution ZIP")
         matches = [k for k, v in entries.items() if v["version"] == version or v["file"] == filename]
         if matches and (len(matches) != 1 or entries[matches[0]]["version"] != version or entries[matches[0]]["file"] != filename):
             raise ValueError("Conflicting registration for this version or filename")

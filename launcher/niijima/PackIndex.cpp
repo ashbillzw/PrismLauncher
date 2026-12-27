@@ -16,6 +16,11 @@
 namespace Niijima {
 namespace {
 
+bool isIndexOnly(const QString& channel)
+{
+    return channel == "pcl" || channel == "fcl";
+}
+
 bool validIndexUrl(const QUrl& url)
 {
     const bool local = url.host() == "localhost" || url.host() == "127.0.0.1" || url.host() == "::1";
@@ -87,7 +92,7 @@ Result<QString> channelForCode(const QByteArray& data, const QString& code)
         return std::unexpected(QStringLiteral("cdk无效"));
     const auto channel = entry.toString() == "ashbill" ? QStringLiteral("admin") : entry.toString();
     const auto releases = index.value("channels").toObject().value(channel);
-    if (channel.isEmpty() || !releases.isObject())
+    if (channel.isEmpty() || isIndexOnly(channel) || !releases.isObject())
         return std::unexpected(packError(1004, QStringLiteral("Invalid release channel for a registered CDK")));
     if (releases.toObject().isEmpty())
         return std::unexpected(packError(1005, QStringLiteral("No published releases for channel %1").arg(channel)));
@@ -155,18 +160,19 @@ Result<PackRelease> parsePackIndex(const QByteArray& data, const QUrl& indexUrl,
         return std::unexpected(root.error());
     if (!root->contains("channels") && channel == DefaultPackChannel) {
         root->remove("launcher");
+        root->remove("pcl2");
         root->remove("cdks");
         return selectRelease(*root, indexUrl, requestedId, verify);
     }
     const auto entries = root->value("channels").toObject().value(channel);
-    if (!entries.isObject())
+    if (isIndexOnly(channel) || !entries.isObject())
         return std::unexpected(packError(1004, QStringLiteral("未找到渠道 %1").arg(channel)));
     return selectRelease(entries.toObject(), indexUrl, requestedId, verify);
 }
 
 std::optional<PackRelease> parseLauncherIndex(const QByteArray& data, const QUrl& indexUrl, bool verify)
 {
-    const auto table = QJsonDocument::fromJson(data).object().value("launcher");
+    const auto table = QJsonDocument::fromJson(data).object().value("launcher").toObject().value("update");
     if (table.isUndefined())
         return {};
     const auto selected = selectRelease(table.toObject(), indexUrl, {}, verify);

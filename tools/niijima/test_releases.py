@@ -60,12 +60,12 @@ class Releases(unittest.TestCase):
         self.assertEqual(data["custom"], [2])
         self.assertEqual(list(data["channels"]["master"]), ["4", "5"])
         self.assertEqual(list(data["channels"]["admin"]), ["1"])
-        self.assertEqual(list(data["launcher"]), ["5"])
-        for record in [data["channels"]["master"]["5"], data["channels"]["admin"]["1"], data["launcher"]["5"]]:
+        self.assertEqual(list(data["launcher"]["update"]), ["5"])
+        for record in [data["channels"]["master"]["5"], data["channels"]["admin"]["1"], data["launcher"]["update"]["5"]]:
             self.assertEqual(record["sha256"], file_hash(self.packs / record["file"]))
         self.assertEqual(data["channels"]["admin"]["1"]["file"], "新岛铁道 v1.2.a.zip")
-        self.assertEqual(data["launcher"]["5"]["file"], "新岛启动器 v1.0-r5.zip")
-        with ZipFile(self.packs / data["launcher"]["5"]["file"]) as archive:
+        self.assertEqual(data["launcher"]["update"]["5"]["file"], "新岛启动器 v1.0-r5.zip")
+        with ZipFile(self.packs / data["launcher"]["update"]["5"]["file"]) as archive:
             self.assertEqual(archive.namelist(), [EXE])
         with ZipFile(self.packs / data["channels"]["admin"]["1"]["file"]) as archive:
             self.assertEqual(read_json(archive.read(MARKER)), {"channel": "admin", "pack-id": "1"})
@@ -81,10 +81,12 @@ class Releases(unittest.TestCase):
         self.launcher()
         data = read_json(self.index.read_bytes())
         for entry, name in [(data["channels"]["admin"]["1"], "admin-新岛铁道 v1.6.a.zip"),
-                            (data["launcher"]["5"], "launcher-5.zip")]:
+                            (data["launcher"]["update"]["5"], "launcher-5.zip")]:
             (self.packs / entry["file"]).rename(self.packs / name)
             entry["file"] = name
-        data["downloads"] = {"pcl": {"42": {"file": "prior.zip"}}}
+        data["channels"]["pcl"] = {"42": {"file": "prior.zip"}}
+        data["launcher"]["installer"] = {"5": {"file": "launcher.exe"}}
+        data["pcl2"] = {"installer": {"2": {"file": "wizard.exe"}}}
         self.index.write_bytes(encode(data))
         self.pack("1.6.a", "admin")
         self.launcher()
@@ -101,7 +103,7 @@ class Releases(unittest.TestCase):
         self.assertFalse(self.index.exists())
 
     def test_reject_conflicting_digest_before_publishing(self):
-        self.registry.write_bytes(encode({"launcher": {"5": {"version": "1.0", "file": "launcher-5.zip", "sha256": "0" * 64}}}))
+        self.registry.write_bytes(encode({"launcher": {"update": {"5": {"version": "1.0", "file": "launcher-5.zip", "sha256": "0" * 64}}}}))
         with self.assertRaisesRegex(ValueError, "checksum"):
             self.launcher()
         self.assertFalse(self.index.exists())

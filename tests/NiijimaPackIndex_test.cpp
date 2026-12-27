@@ -46,7 +46,8 @@ class NiijimaPackIndexTest : public QObject {
     void independentReleases()
     {
         const QByteArray source = R"({"channels":{"master":{"14":{"file":"m.zip","version":"1.6"}}},
-            "launcher":{"2":{"file":"a.zip","version":"9"},"11":{"file":"b.zip","version":"1.0"}}})";
+            "launcher":{"update":{"2":{"file":"a.zip","version":"9"},"11":{"file":"b.zip","version":"1.0"}},
+                        "installer":{"12":{"file":"new.exe","version":"1.1"}}}})";
         QCOMPARE(Niijima::parsePackIndex(source, indexUrl)->id, quint64(14));
         const auto newest = Niijima::parseLauncherIndex(source, indexUrl);
         QVERIFY(newest);
@@ -55,8 +56,14 @@ class NiijimaPackIndexTest : public QObject {
         QCOMPARE(newest->packUrl, indexUrl.resolved(QUrl("b.zip")));
         QVERIFY(!Niijima::parseLauncherIndex(oneRelease("pack.zip"), indexUrl));
         QVERIFY(!Niijima::parsePackIndex(source, indexUrl, "123"));
-        QVERIFY(Niijima::parseLauncherIndex(R"({"launcher":{"1":{"version":"test","file":"a.zip"}}})", indexUrl));
-        QVERIFY(!Niijima::parseLauncherIndex(R"({"launcher":{"1":{"version":"test","file":"../a.zip"}}})", indexUrl));
+        QVERIFY(!Niijima::parseLauncherIndex(R"({"launcher":{"installer":{"1":{"version":"1","file":"a.exe"}}}})", indexUrl));
+        QVERIFY(!Niijima::parseLauncherIndex(R"({"launcher":{"update":{"1":{"version":"test","file":"../a.zip"}}}})", indexUrl));
+        const QByteArray external = R"({"channels":{"pcl":{"1":{"file":"p.zip","version":"1"}},"fcl":{"2":{"file":"f.zip","version":"2"}}},
+            "cdks":{"one":"pcl","two":"fcl"}})";
+        QVERIFY(!Niijima::parsePackIndex(external, indexUrl, {}, "pcl"));
+        QVERIFY(!Niijima::parsePackIndex(external, indexUrl, {}, "fcl"));
+        QVERIFY(!Niijima::channelForCode(external, "one"));
+        QVERIFY(!Niijima::channelForCode(external, "two"));
     }
 
     void optionalSha256()
@@ -69,7 +76,7 @@ class NiijimaPackIndexTest : public QObject {
         QVERIFY(!Niijima::parsePackIndex(invalid, indexUrl));
         QVERIFY(Niijima::parsePackIndex(invalid, indexUrl, {}, "master", false)->sha256.isEmpty());
         QVERIFY(Niijima::parsePackIndex(oneRelease("old.zip"), indexUrl)->sha256.isEmpty());
-        const auto launcher = QByteArray("{\"launcher\":") + data + "}";
+        const auto launcher = QByteArray("{\"launcher\":{\"update\":") + data + "}}";
         QCOMPARE(Niijima::parseLauncherIndex(launcher, indexUrl)->sha256, digest);
         QVERIFY(Niijima::parseLauncherIndex(launcher, indexUrl, false)->sha256.isEmpty());
 

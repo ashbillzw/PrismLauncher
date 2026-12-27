@@ -84,7 +84,7 @@ def load_tables(paths):
 def history(tables, channel=None):
     entries = {}
     for table in tables:
-        releases = table.get("launcher", {}) if channel is None else table["channels"].get(channel, {})
+        releases = table.get("launcher", {}).get("update", {}) if channel is None else table["channels"].get(channel, {})
         for key, entry in releases.items():
             if not re.fullmatch(r"[1-9][0-9]*", key) or int(key) >= 2**64 or not isinstance(entry, dict):
                 raise ValueError(f"Invalid release {channel}/{key}")
@@ -97,7 +97,7 @@ def history(tables, channel=None):
 def publish(paths, tables, channel, key, version, target, verify, stage):
     digest = file_hash(stage or target) if verify else None
     for table in tables:
-        entries = table.setdefault("launcher", {}) if channel is None else table["channels"].setdefault(channel, {})
+        entries = table.setdefault("launcher", {}).setdefault("update", {}) if channel is None else table["channels"].setdefault(channel, {})
         record = entries.setdefault(key, {"version": version, "file": target.name})
         if digest:
             if record.get("sha256", digest) != digest:

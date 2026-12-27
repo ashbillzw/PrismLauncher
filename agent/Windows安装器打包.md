@@ -1,6 +1,6 @@
 # Windows 安装器打包
 
-**2026-12-28 · 网站发行名**。NSIS 的 `NiijimaLauncher-Setup.exe` 是本地构建产物。官网发布时，使用与自更新 ZIP 相同的版本和内部编号，按[统一主表](整合包版本索引.md)准备 `新岛启动器 v1.0-r1.exe` 等发行副本。网页只读 `downloads.launcherInstaller`，不可使用自更新 ZIP 代替安装器。下方旧文件名保留作历史记录。
+**2026-12-28 · 网站发行名**。NSIS 的 `NiijimaLauncher-Setup.exe` 是本地构建产物。官网发布时，使用与自更新 ZIP 相同的版本和内部编号，按[统一主表](整合包版本索引.md)准备 `新岛启动器 v1.0-r1.exe` 等发行副本。网页只读 `launcher.installer`，不可使用自更新 ZIP 代替安装器。下方旧文件名保留作历史记录。
 
 
 ## 2026-11-17 安装器文案本地化

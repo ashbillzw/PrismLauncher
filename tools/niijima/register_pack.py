@@ -1,6 +1,7 @@
 """Stamp and register a Niijima distribution ZIP. Run on the Windows packaging host."""
 import argparse
-from contextlib import contextmanager
+import hashlib
+from contextlib import ExitStack, contextmanager
 import json
 import msvcrt
 import os
@@ -25,11 +26,14 @@ def encode(data):
 
 
 @contextmanager
-def registration_lock(path):
-    # The OS releases the lock if the process exits during registration.
-    with open(path, "a+b", opener=lambda p, flags: os.open(p, flags | os.O_TEMPORARY)) as handle:
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+def registration_lock(paths):
+    # Maintenance and standalone writers may share either index.
+    with ExitStack() as stack:
+        for path in sorted(paths):
+            lock = path.with_suffix(".registration.lock")
+            handle = stack.enter_context(open(lock, "a+b", opener=lambda p, flags: os.open(p, flags | os.O_TEMPORARY)))
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         yield
 
 
@@ -39,8 +43,76 @@ def payload_entries(archive):
 
 def channel_table(table):
     if "channels" not in table:
-        return {"cdks": {}, "channels": {"master": table}}
+        flat = {k: table.pop(k) for k in list(table) if k.isdecimal()}
+        table["channels"] = {"master": flat}
+    for field in ("channels", "cdks", "launcher"):
+        if field in table and not isinstance(table[field], dict):
+            raise ValueError(f"Invalid index field: {field}")
     return table
+
+
+def integrity_enabled(config, packs):
+    if config is None:
+        config = packs / "niijima-release.json"
+        if not config.exists():
+            return True
+    enabled = read_json(config.read_bytes()).get("verifyDownloads", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("verifyDownloads must be a boolean")
+    return enabled
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def load_tables(paths):
+    tables = [channel_table(read_json(p.read_bytes()) if p.exists() else {}) for p in paths]
+    for table in tables:
+        if "cdks" not in table:
+            table["cdks"] = dict(tables[0].get("cdks", {}))
+        for code, channel in table["cdks"].items():
+            if channel == "ashbill":
+                table["cdks"][code] = "admin"
+    return tables
+
+
+def history(tables, channel=None):
+    entries = {}
+    for table in tables:
+        releases = table.get("launcher", {}) if channel is None else table["channels"].get(channel, {})
+        for key, entry in releases.items():
+            if not re.fullmatch(r"[1-9][0-9]*", key) or int(key) >= 2**64 or not isinstance(entry, dict):
+                raise ValueError(f"Invalid release {channel}/{key}")
+            prior = entries.setdefault(key, entry)
+            if any(prior.get(k) != entry.get(k) for k in ("version", "file")):
+                raise ValueError(f"Conflicting release {channel}/{key}")
+    return entries
+
+
+def publish(paths, tables, channel, key, version, target, verify, stage):
+    digest = file_hash(stage or target) if verify else None
+    for table in tables:
+        entries = table.setdefault("launcher", {}) if channel is None else table["channels"].setdefault(channel, {})
+        record = entries.setdefault(key, {"version": version, "file": target.name})
+        if digest:
+            if record.get("sha256", digest) != digest:
+                raise ValueError(f"Existing checksum differs for {channel}/{key}")
+            record["sha256"] = digest
+    # Validate all immutable records before exposing a new artifact. Write the indexes last.
+    if stage is not None:
+        stage.rename(target)
+    for path, table in zip(paths, tables):
+        if path.exists() and read_json(path.read_bytes()) == table:
+            continue
+        with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+            tmp = Path(staging) / "latest.json"
+            tmp.write_bytes(encode(table))
+            os.replace(tmp, path)
 
 
 def extend_options_range(source, target, previous, key):
@@ -93,7 +165,12 @@ def extend_options_range(source, target, previous, key):
     print(f"Migration defaults: {name} verified through master/{key} for the next build")
 
 
-def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None):
+def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None, config=None):
+    verify = integrity_enabled(config, packs)
+    packs.mkdir(parents=True, exist_ok=True)
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    if channel == "ashbill":
+        channel = "admin"
     with ZipFile(source) as archive:
         version = read_json(archive.read(INDEX))["versionId"]
         if archive.namelist().count(MARKER) != 1:
@@ -111,21 +188,11 @@ def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None)
     if target.resolve() == source.resolve():
         raise ValueError("Source ZIP must be separate from distribution ZIP")
     paths = list(dict.fromkeys([registry.resolve(), (packs / "latest.json").resolve()]))
-    # Lock the canonical index across registrations, even for different packs directories.
-    with registration_lock(registry.with_suffix(".registration.lock")), tempfile.TemporaryDirectory(dir=packs) as work:
-        tables = [channel_table(read_json(p.read_bytes()) if p.exists() else {}) for p in paths]
-        channels = {}
-        for table in tables:
-            for name, releases in table["channels"].items():
-                merged = channels.setdefault(name, {})
-                for key, entry in releases.items():
-                    if str(int(key)) != key or not 0 < int(key) < 2**64 or merged.setdefault(key, entry) != entry:
-                        raise ValueError(f"Invalid or conflicting pack-id {name}/{key}")
-        entries = channels.setdefault(channel, {})
-        # The repository owns the CDK mapping; do not resurrect deleted codes from distribution copies.
-        record = {"version": version, "file": filename}
+    with registration_lock(paths), tempfile.TemporaryDirectory(dir=packs) as work:
+        tables = load_tables(paths)
+        entries = history(tables, channel)
         matches = [k for k, v in entries.items() if v["version"] == version or v["file"] == filename]
-        if matches and (len(matches) != 1 or entries[matches[0]] != record):
+        if matches and (len(matches) != 1 or entries[matches[0]]["version"] != version or entries[matches[0]]["file"] != filename):
             raise ValueError("Conflicting registration for this version or filename")
         key = matches[0] if matches else str(max(map(int, entries), default=0) + 1)
         if pack_id is not None:
@@ -140,6 +207,7 @@ def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None)
         if channel != "master":
             metadata["channel"] = channel
         work = Path(work)
+        stage = None
         if target.exists():
             with ZipFile(target) as archive:
                 existing = read_json(archive.read(MARKER))
@@ -156,17 +224,7 @@ def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None)
             with ZipFile(stage) as archive:
                 if archive.namelist().count(MARKER) != 1 or read_json(archive.read(MARKER)) != metadata:
                     raise ValueError("Failed to stamp pack-id")
-            stage.rename(target)
-        for path, table in zip(paths, tables):
-            for name in channels:
-                table["channels"].setdefault(name, {})
-            table["channels"][channel][key] = record
-            index = {"cdks": tables[0]["cdks"], "channels": table["channels"]}
-            if not path.exists() or read_json(path.read_bytes()) != index:
-                with tempfile.TemporaryDirectory(dir=path.parent) as staging:
-                    tmp = Path(staging) / "latest.json"
-                    tmp.write_bytes(encode(index))
-                    os.replace(tmp, path)
+        publish(paths, tables, channel, key, version, target, verify, stage)
         if channel == "master" and not matches:
             try:
                 prior = entries.get(str(int(key) - 1))
@@ -185,6 +243,11 @@ if __name__ == "__main__":
     parser.add_argument("packs", type=Path)
     parser.add_argument("--channel", default="master")
     parser.add_argument("--pack-id", type=int, help="Align a release with a numbered version on another channel")
+    dest = parser.add_mutually_exclusive_group()
+    dest.add_argument("--registry", type=Path, default=REPO_INDEX, help="Additional maintenance index")
+    dest.add_argument("--standalone", action="store_true", help="Only update the distribution index")
+    parser.add_argument("--config", type=Path)
     args = parser.parse_args()
-    register(args.zip.resolve(), args.packs.resolve(), channel=args.channel, pack_id=args.pack_id)
+    register(args.zip.resolve(), args.packs.resolve(), args.packs / "latest.json" if args.standalone else args.registry,
+             channel=args.channel, pack_id=args.pack_id, config=args.config)
 

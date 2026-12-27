@@ -46,6 +46,7 @@
 #include "minecraft/auth/AccountList.h"
 #include "minecraft/auth/MinecraftAccount.h"
 #include "niijima/PackIndex.h"
+#include "niijima/LauncherUpdate.h"
 #include "niijima/InstalledPacks.h"
 #include "niijima/HomeLaunchState.h"
 #include "settings/Setting.h"
@@ -230,13 +231,15 @@ NiijimaHomeWindow::NiijimaHomeWindow(QWidget* parent) : QWidget(parent)
     if (chineseFont < 0)
         qWarning("Could not load the bundled Noto Sans SC font");
     m_channel = APPLICATION->settings()->get("NiijimaPackChannel").toString();
+    if (m_channel == "ashbill")
+        m_channel = QStringLiteral("admin");
     if (m_channel.isEmpty())
         m_channel = Niijima::DefaultPackChannel;
     setObjectName("niijimaHome");
 #ifdef Q_OS_WIN
     setAcceptDrops(true);
 #endif
-    const auto launcherTitle = QStringLiteral("新岛启动器 v1.0");
+    const auto launcherTitle = Niijima::launcherTitle();
     setWindowTitle(launcherTitle);
     setWindowIcon(APPLICATION->logo());
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
@@ -377,7 +380,10 @@ NiijimaHomeWindow::NiijimaHomeWindow(QWidget* parent) : QWidget(parent)
     auto* prism = new QPushButton(APPLICATION->prismLogo(), QStringLiteral("进入 Prism"), body);
     prism->setIconSize(QSize(20, 20));
     prism->setObjectName("prism");
-    connect(prism, &QPushButton::clicked, this, [] { APPLICATION->showMainWindow(); });
+    connect(prism, &QPushButton::clicked, this, [this] {
+        if (!m_launcherUpdate)
+            APPLICATION->showMainWindow();
+    });
     actions->addWidget(prism, 0, Qt::AlignBottom);
     actions->addStretch();
     m_packVersion = new QLabel(body);
@@ -422,11 +428,22 @@ NiijimaHomeWindow::NiijimaHomeWindow(QWidget* parent) : QWidget(parent)
         }
     });
     refresh();
+    m_launcherChecked = APPLICATION->property("niijimaLauncherChecked").toBool();
+    if (!Niijima::confirmLauncherStartup()) {
+        APPLICATION->setProperty("niijimaLauncherChecked", true);
+        m_launcherChecked = true;
+        showDownloadError(Niijima::packError(5006, QStringLiteral("Launcher rolled back, see logs/niijima-update.log")));
+    }
 }
 
 namespace {
 QUrl packIndexUrl()
 {
+    const auto& config = APPLICATION->localTest();
+    if (config.enabled)
+        return QUrl(config.root + "packs/latest.json");
+    if (!config.indexUrl.isEmpty())
+        return QUrl(config.indexUrl, QUrl::StrictMode);
     const auto setting = APPLICATION->settings()->getSetting("NiijimaPackIndexUrl");
     auto value = setting->get().toString().trimmed();
     return QUrl(value.isEmpty() ? setting->defValue().toString() : value);
@@ -522,8 +539,10 @@ void NiijimaHomeWindow::checkForUpdates(const QString& launchId)
     });
     const auto url = packIndexUrl();
     auto* task = new Niijima::PackIndexTask(url, APPLICATION->settings()->get("NiijimaPackVersionId").toString(), this, m_channel);
+    if (!m_launcherChecked && launchId.isEmpty() && APPLICATION->settings()->get("NiijimaAutoCheckLauncherUpdates").toBool())
+        task->checkLauncher();
     m_checkTask = task;
-    connect(task, &Task::finished, this, [this, task, generation, continueLaunch, previousId] {
+    connect(task, &Task::finished, this, [this, task, generation, continueLaunch, previousId, launchId] {
         if (m_checkTask == task)
             m_checkTask = nullptr;
         if (generation == m_update.generation) {
@@ -536,11 +555,72 @@ void NiijimaHomeWindow::checkForUpdates(const QString& launchId)
                 qWarning() << "Niijima pack check failed:" << task->failReason();
             }
             refreshPrimaryAction();
+#ifdef Q_OS_WIN
+            if (!m_launcherChecked && launchId.isEmpty() && task->launcher() && isVisible() && APPLICATION->updatesAreAllowed()) {
+                m_launcherChecked = true;
+                APPLICATION->setProperty("niijimaLauncherChecked", true);
+                if (task->launcher()->id > Niijima::launcherId())
+                    offerLauncherUpdate(*task->launcher());
+            }
+#endif
             continueLaunch();
         }
         task->deleteLater();
     });
     task->start();
+}
+
+void NiijimaHomeWindow::offerLauncherUpdate(const Niijima::PackRelease& release)
+{
+    using Niijima::releaseText;
+    auto* prompt = new QMessageBox(this);
+    prompt->setAttribute(Qt::WA_DeleteOnClose);
+    prompt->setWindowTitle(windowTitle());
+    prompt->setText(releaseText("「新岛启动器」有更新", "An update is available for Niijima Launcher", "「新島ランチャー」の更新があります"));
+    auto* install = prompt->addButton(releaseText("下载并更新", "Download and update", "ダウンロードして更新"), QMessageBox::AcceptRole);
+    auto* ignore = prompt->addButton(releaseText("忽略", "Ignore", "今回は見送る"), QMessageBox::RejectRole);
+    auto* disable = prompt->addButton(releaseText("不再提醒", "Don't remind me again", "今後は通知しない"), QMessageBox::ActionRole);
+    prompt->setEscapeButton(ignore);
+    connect(prompt, &QDialog::finished, this, [this, prompt, install, disable, release] {
+        if (prompt->clickedButton() == disable) {
+            APPLICATION->settings()->set("NiijimaAutoCheckLauncherUpdates", false);
+            return;
+        }
+        if (prompt->clickedButton() != install || m_task || !APPLICATION->updatesAreAllowed())
+            return;
+        cancelUpdateCheck();
+        APPLICATION->updateIsRunning(true);
+        auto* task = new Niijima::LauncherUpdate(release, this);
+        m_task = task;
+        m_launcherUpdate = task;
+        m_primary->setEnabled(false);
+        m_cancel->setText(Niijima::releaseText("取消", "Cancel", "キャンセル"));
+        m_cancel->setEnabled(true);
+        m_cancel->show();
+        m_progress->setRange(0, 0);
+        m_progress->setFormat("%p%");
+        m_progress->show();
+        connect(task, &Task::abortStatusChanged, m_cancel, &QWidget::setEnabled);
+        connect(task, &Task::progress, this, [this](qint64 done, qint64 total) {
+            if (total > 0) {
+                m_progress->setRange(0, 1000);
+                m_progress->setValue(int(done * 1000 / total));
+            }
+        });
+        connect(task, &Task::finished, this, [this, task] {
+            task->deleteLater();
+            m_task = nullptr;
+            m_launcherUpdate = nullptr;
+            if (task->wasSuccessful())
+                return;
+            APPLICATION->updateIsRunning(false);
+            refresh();
+            if (!task->failReason().isEmpty())
+                showDownloadError(task->failReason());
+        });
+        task->start();
+    });
+    prompt->open();
 }
 
 bool NiijimaHomeWindow::updateAvailable() const
@@ -593,6 +673,8 @@ void NiijimaHomeWindow::dragEnterEvent(QDragEnterEvent* event)
 
 void NiijimaHomeWindow::dropEvent(QDropEvent* event)
 {
+    if (m_launcherUpdate)
+        return;
     const auto path = droppedPackFile(event->mimeData());
     if (path.isEmpty() || !event->possibleActions().testFlag(Qt::CopyAction))
         return;
@@ -611,6 +693,13 @@ void NiijimaHomeWindow::mousePressEvent(QMouseEvent* e)
 }
 void NiijimaHomeWindow::closeEvent(QCloseEvent* e)
 {
+    if (m_launcherUpdate) {
+        if (!m_launcherUpdate->canAbort()) {
+            e->ignore();
+            return;
+        }
+        m_launcherUpdate->abort();
+    }
     if (m_import && m_task && m_task->isRunning()) {
         e->ignore();
         if (m_closeAfterSkip || m_import->discarded())
@@ -953,6 +1042,8 @@ void NiijimaHomeWindow::startImport(const QUrl& url)
     auto* importer = new InstanceImportTask(url, false, this);
     importer->setCreateNewInstance(true);
     importer->setNiijimaRelease(true);
+    if (release)
+        importer->setReleaseDigest(release->sha256);
     const bool testRelease = release && release->version.contains(".test");
     importer->setIcon(testRelease ? QStringLiteral("niijima-test") : QStringLiteral("default"));
     importer->setGroup(testRelease ? QStringLiteral("新岛铁道-测试") : QStringLiteral("新岛铁道"));

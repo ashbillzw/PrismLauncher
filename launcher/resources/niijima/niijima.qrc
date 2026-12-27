@@ -1,4 +1,6 @@
 <RCC><qresource prefix="/niijima">
+  <file>version.json</file>
+  <file>update.ps1</file>
   <file>index_v2.json</file>
   <file>mmc_zh.qm</file>
   <file>ZenMaruGothic-Regular.ttf</file>

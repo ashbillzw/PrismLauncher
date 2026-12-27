@@ -39,6 +39,9 @@ class NiijimaHomeWindow : public QWidget {
     void checkForUpdates(const QString& launchId = {});
     void launchInstance(MinecraftInstance* instance);
     void cancelUpdateCheck();
+    void offerLauncherUpdate(const Niijima::PackRelease& release);
+    bool m_launcherChecked = false;
+    QPointer<Task> m_launcherUpdate;
     bool updateAvailable() const;
     Result<> savePackId(quint64 packId);
     void selectLatestInstance();

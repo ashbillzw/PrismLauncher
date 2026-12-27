@@ -5,6 +5,7 @@
 #include <QString>
 
 namespace Niijima {
+QString releaseText(const char* zh, const char* en, const char* ja);
 // A proxy challenge, request timeout or rate limit can occur with a valid release.
 inline bool releaseHttpError(int status)
 {
@@ -15,6 +16,8 @@ inline bool releaseHttpError(int status)
 inline QString packError(int code, const QString& reason)
 {
     qWarning().noquote() << "Niijima error" << code << reason;
+    if (code == 5005 || code == 5006)
+        return releaseText("发生了错误（错误码：%1）", "An error occurred (error code: %1)", "エラーが発生しました（エラーコード：%1）").arg(code);
     return QStringLiteral("发生了错误（错误码：%1）").arg(code);
 }
 }  // namespace Niijima

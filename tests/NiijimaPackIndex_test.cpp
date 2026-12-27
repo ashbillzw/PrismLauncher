@@ -9,6 +9,9 @@
 #include <limits>
 
 #include "niijima/PackIndex.h"
+#include "niijima/ReleaseDownload.h"
+#include "niijima/LauncherUpdate.h"
+#include <QCryptographicHash>
 #include "niijima/HomeUpdateState.h"
 
 namespace {
@@ -25,6 +28,75 @@ class NiijimaPackIndexTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void embeddedLauncherVersion()
+    {
+        Q_INIT_RESOURCE(niijima);
+        QFile metadata(":/niijima/version.json");
+        QVERIFY(metadata.open(QIODevice::ReadOnly));
+        const auto record = QJsonDocument::fromJson(metadata.readAll()).object();
+        QVERIFY(Niijima::launcherId() > 0);
+        QCOMPARE(QString::number(Niijima::launcherId()), record.value("id").toString());
+        QCOMPARE(Niijima::launcherTitle(), QStringLiteral("新岛启动器 v") + record.value("version").toString());
+        QVERIFY(QFile::exists(":/niijima/update.ps1"));
+        qputenv("NIIJIMA_UPDATE_STATE", "rollback");
+        QVERIFY(!Niijima::confirmLauncherStartup());
+        QVERIFY(Niijima::confirmLauncherStartup());
+    }
+
+    void independentReleases()
+    {
+        const QByteArray source = R"({"channels":{"master":{"14":{"file":"m.zip","version":"1.6"}}},
+            "launcher":{"2":{"file":"a.zip","version":"9"},"11":{"file":"b.zip","version":"1.0"}}})";
+        QCOMPARE(Niijima::parsePackIndex(source, indexUrl)->id, quint64(14));
+        const auto newest = Niijima::parseLauncherIndex(source, indexUrl);
+        QVERIFY(newest);
+        QCOMPARE(newest->id, quint64(11));
+        QCOMPARE(newest->version, QString("1.0"));
+        QCOMPARE(newest->packUrl, indexUrl.resolved(QUrl("b.zip")));
+        QVERIFY(!Niijima::parseLauncherIndex(oneRelease("pack.zip"), indexUrl));
+        QVERIFY(!Niijima::parsePackIndex(source, indexUrl, "123"));
+        QVERIFY(Niijima::parseLauncherIndex(R"({"launcher":{"1":{"version":"test","file":"a.zip"}}})", indexUrl));
+        QVERIFY(!Niijima::parseLauncherIndex(R"({"launcher":{"1":{"version":"test","file":"../a.zip"}}})", indexUrl));
+    }
+
+    void optionalSha256()
+    {
+        const QByteArray text = "good";
+        const auto digest = QCryptographicHash::hash(text, QCryptographicHash::Sha256);
+        const auto data = QByteArray(R"({"1":{"version":"v","file":"test.zip","sha256":"HASH"}})").replace("HASH", digest.toHex());
+        QCOMPARE(Niijima::parsePackIndex(data, indexUrl)->sha256, digest);
+        const auto invalid = QByteArray(data).replace(digest.toHex(), "bad");
+        QVERIFY(!Niijima::parsePackIndex(invalid, indexUrl));
+        QVERIFY(Niijima::parsePackIndex(invalid, indexUrl, {}, "master", false)->sha256.isEmpty());
+        QVERIFY(Niijima::parsePackIndex(oneRelease("old.zip"), indexUrl)->sha256.isEmpty());
+        const auto launcher = QByteArray("{\"launcher\":") + data + "}";
+        QCOMPARE(Niijima::parseLauncherIndex(launcher, indexUrl)->sha256, digest);
+        QVERIFY(Niijima::parseLauncherIndex(launcher, indexUrl, false)->sha256.isEmpty());
+
+        QTemporaryDir dir;
+        QFile file(dir.filePath("test.zip"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(text);
+        file.close();
+        Niijima::ReleaseDownload cache(indexUrl, digest, file.fileName());
+        cache.start();
+        QTRY_VERIFY(cache.isFinished());
+        QVERIFY(cache.wasSuccessful());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("evil");
+        file.close();
+        Niijima::ReleaseDownload local(QUrl::fromLocalFile(file.fileName()), digest, {});
+        local.start();
+        QTRY_VERIFY(local.isFinished());
+        QCOMPARE(local.failReason(), QStringLiteral("发生了错误（错误码：5005）"));
+        InstanceImportTask importer(QUrl::fromLocalFile(file.fileName()), false);
+        importer.setNiijimaRelease(true);
+        importer.setReleaseDigest(digest);
+        importer.start();
+        QTRY_VERIFY(importer.isFinished());
+        QCOMPARE(importer.failReason(), local.failReason());
+    }
+
     void releaseImportFailures()
     {
         QTemporaryDir temp;
@@ -58,14 +130,15 @@ class NiijimaPackIndexTest : public QObject {
 
     void namedChannelUsesItsOwnIds()
     {
-        const QByteArray data = R"({"cdks":{"sample":"future","unused":"ashbill","broken":"unknown"},"channels":{
+        const QByteArray data = R"({"cdks":{"sample":"future","unused":"ashbill","empty":"empty","broken":"unknown"},"channels":{
             "master":{"58":{"version":"1.6","file":"base.zip"}},
             "admin":{"1":{"version":"1.6.a","file":"admin.zip"}},
             "future":{"1":{"version":"custom","file":"future.zip"}},
-            "ashbill":{}}})";
+            "ashbill":{},"empty":{}}})";
         QCOMPARE(*Niijima::channelForCode(data, "sample"), QString("future"));
         QCOMPARE(Niijima::channelForCode(data, "wrong").error(), QStringLiteral("cdk无效"));
-        QCOMPARE(Niijima::channelForCode(data, "unused").error(), QStringLiteral("发生了错误（错误码：1005）"));
+        QCOMPARE(*Niijima::channelForCode(data, "unused"), QString("admin"));
+        QCOMPARE(Niijima::channelForCode(data, "empty").error(), QStringLiteral("发生了错误（错误码：1005）"));
         QCOMPARE(Niijima::channelForCode(data, "broken").error(), QStringLiteral("发生了错误（错误码：1004）"));
         QCOMPARE(Niijima::parsePackIndex(data, indexUrl)->id, quint64(58));
         QCOMPARE(Niijima::parsePackIndex(data, indexUrl, "1", "admin")->version, QString("1.6.a"));

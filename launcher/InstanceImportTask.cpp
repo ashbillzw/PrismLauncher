@@ -56,6 +56,7 @@
 
 #include "net/ApiRequest.h"
 #include "niijima/PackError.h"
+#include "niijima/ReleaseDownload.h"
 
 #include <QDirListing>
 #include <QFileInfo>
@@ -90,7 +91,22 @@ void InstanceImportTask::executeTask()
 {
     setAbortable(true);
 
-    if (m_sourceUrl.isLocalFile()) {
+    if (!m_releaseDigest.isEmpty()) {
+        const auto url = m_sourceUrl.isLocalFile() ? m_sourceUrl : APPLICATION->localTest().resolve(m_sourceUrl);
+        auto file = makeShared<Niijima::ReleaseDownload>(url, m_releaseDigest,
+            QDir::current().filePath("cache/niijima/" + QString::fromLatin1(m_releaseDigest.toHex()) + ".zip"));
+        connect(file.get(), &Task::succeeded, this, [this, source = file.get()] {
+            m_archivePath = source->path();
+            processZipPack();
+        });
+        connect(file.get(), &Task::failed, this, &InstanceImportTask::emitFailed);
+        connect(file.get(), &Task::aborted, this, &InstanceImportTask::emitAborted);
+        connect(file.get(), &Task::progress, this, &InstanceImportTask::setProgress);
+        connect(file.get(), &Task::progressFraction, this, [this](double fraction) { setProgressFraction(0.6 * fraction); });
+        connect(file.get(), &Task::stepProgress, this, &InstanceImportTask::propagateStepProgress);
+        m_task = file;
+        file->start();
+    } else if (m_sourceUrl.isLocalFile()) {
         m_archivePath = m_sourceUrl.toLocalFile();
         processZipPack();
     } else {

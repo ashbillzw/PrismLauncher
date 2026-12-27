@@ -59,6 +59,8 @@ set(CORE_SOURCES
     niijima/HomeLaunchState.h
     niijima/PackIndex.h
     niijima/PackIndex.cpp
+    niijima/ReleaseDownload.cpp
+    niijima/LauncherUpdate.cpp
     niijima/LocalTest.h
     niijima/LocalTest.cpp
 

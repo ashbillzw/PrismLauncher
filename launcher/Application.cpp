@@ -703,10 +703,12 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         const bool niijima = BuildConfig.LAUNCHER_APPID == QStringLiteral("com.ashbill.NiijimaLauncher");
         if (niijima) {
             m_localTest = Niijima::LocalTest::load(applicationDirPath() + QStringLiteral("/niijima-local-test.json"));
+            m_localTest.loadReleaseConfig(applicationDirPath() + QStringLiteral("/niijima-release.json"));
             auto root = m_settings->registerSetting("NiijimaDistributionRoot", Niijima::distributionRoot());
             m_localTest.root = Niijima::distributionRoot(root->get().toString());
         }
         m_settings->registerSetting("NiijimaHomeEnabled", true);
+        m_settings->registerSetting("NiijimaAutoCheckLauncherUpdates", true);
         m_settings->registerSetting(
             "NiijimaPackIndexUrl",
             niijima

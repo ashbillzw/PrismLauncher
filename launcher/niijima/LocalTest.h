@@ -11,6 +11,9 @@ QString distributionRoot(const QString& configured = {});
 
 struct LocalTest {
     QString root = distributionRoot();
+    bool verifyDownloads = true;
+    QString indexUrl;
+    void loadReleaseConfig(const QString& filename);
     bool enabled = false;
     bool forceMirror = false;
     bool testWarning = false;

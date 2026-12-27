@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <limits>
 #include <utility>
 
@@ -84,7 +85,7 @@ Result<QString> channelForCode(const QByteArray& data, const QString& code)
     const auto entry = codes.toObject().value(code);
     if (code.isEmpty() || entry.isUndefined())
         return std::unexpected(QStringLiteral("cdk无效"));
-    const auto channel = entry.toString();
+    const auto channel = entry.toString() == "ashbill" ? QStringLiteral("admin") : entry.toString();
     const auto releases = index.value("channels").toObject().value(channel);
     if (channel.isEmpty() || !releases.isObject())
         return std::unexpected(packError(1004, QStringLiteral("Invalid release channel for a registered CDK")));
@@ -93,7 +94,7 @@ Result<QString> channelForCode(const QByteArray& data, const QString& code)
     return channel;
 }
 
-Result<PackRelease> parsePackIndex(const QByteArray& data, const QUrl& indexUrl, const QString& requestedId, const QString& channel)
+static Result<PackRelease> selectRelease(QJsonObject object, const QUrl& indexUrl, const QString& requestedId, bool verify)
 {
     if (!validIndexUrl(indexUrl))
         return std::unexpected(packError(1001, QStringLiteral("版本索引地址无效；请使用 HTTPS 地址。")));
@@ -107,19 +108,7 @@ Result<PackRelease> parsePackIndex(const QByteArray& data, const QUrl& indexUrl,
         requestedNumber = *id;
     }
 
-    auto root = indexObject(data);
-    if (!root)
-        return std::unexpected(root.error());
-    auto object = *root;
     PackRelease selected;
-    if (object.contains("channels")) {
-        const auto entries = object.value("channels").toObject().value(channel);
-        if (!entries.isObject())
-            return std::unexpected(packError(1004, QStringLiteral("未找到渠道 %1").arg(channel)));
-        object = entries.toObject();
-    } else if (channel != DefaultPackChannel) {
-        return std::unexpected(packError(1004, QStringLiteral("未找到渠道 %1").arg(channel)));
-    }
     if (object.isEmpty())
         return std::unexpected(packError(1005, QStringLiteral("该渠道尚无发行包")));
     for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
@@ -142,13 +131,48 @@ Result<PackRelease> parsePackIndex(const QByteArray& data, const QUrl& indexUrl,
             // Resolve only this relative filename so an already encoded index path is not encoded a second time.
             QUrl relative;
             relative.setPath(file.toString(), QUrl::DecodedMode);
-            selected = PackRelease{ *id, version.toString().trimmed(), indexUrl.resolved(relative) };
+            selected = PackRelease{ *id, version.toString().trimmed(), indexUrl.resolved(relative), {} };
         }
     }
 
     if (selected.id == 0)
         return std::unexpected(packError(1010, QStringLiteral("版本索引中不存在指定的 pack-id %1。").arg(requested)));
+    const auto digest = object.value(QString::number(selected.id)).toObject().value("sha256");
+    if (verify && !digest.isUndefined()) {
+        static const QRegularExpression hex(QStringLiteral("\\A[0-9a-fA-F]{64}\\z"));
+        if (!hex.match(digest.toString()).hasMatch())
+            return std::unexpected(packError(5005, QStringLiteral("Invalid release SHA-256")));
+        selected.sha256 = QByteArray::fromHex(digest.toString().toLatin1());
+    }
     return selected;
+}
+
+Result<PackRelease> parsePackIndex(const QByteArray& data, const QUrl& indexUrl, const QString& requestedId,
+                                   const QString& channel, bool verify)
+{
+    auto root = indexObject(data);
+    if (!root)
+        return std::unexpected(root.error());
+    if (!root->contains("channels") && channel == DefaultPackChannel) {
+        root->remove("launcher");
+        root->remove("cdks");
+        return selectRelease(*root, indexUrl, requestedId, verify);
+    }
+    const auto entries = root->value("channels").toObject().value(channel);
+    if (!entries.isObject())
+        return std::unexpected(packError(1004, QStringLiteral("未找到渠道 %1").arg(channel)));
+    return selectRelease(entries.toObject(), indexUrl, requestedId, verify);
+}
+
+std::optional<PackRelease> parseLauncherIndex(const QByteArray& data, const QUrl& indexUrl, bool verify)
+{
+    const auto table = QJsonDocument::fromJson(data).object().value("launcher");
+    if (table.isUndefined())
+        return {};
+    const auto selected = selectRelease(table.toObject(), indexUrl, {}, verify);
+    if (!selected)
+        return {};
+    return *selected;
 }
 
 PackIndexTask::PackIndexTask(const QUrl& indexUrl, QString requestedId, QObject* parent, QString channel)
@@ -161,6 +185,7 @@ PackIndexTask::PackIndexTask(const QUrl& indexUrl, QString requestedId, QObject*
 
 void PackIndexTask::executeTask()
 {
+    m_launcher.reset();
     m_release = {};
     if (!validIndexUrl(m_indexUrl)) {
         emitFailed(packError(1001, QStringLiteral("版本索引地址无效；请检查 NiijimaPackIndexUrl。")));
@@ -170,13 +195,6 @@ void PackIndexTask::executeTask()
     if (!local.error.isEmpty() && local.resolve(m_indexUrl) != m_indexUrl) {
         emitFailed(local.error);
         return;
-    }
-    // Reject a malformed pinned ID without making an unnecessary request.
-    if (const QString requested = m_requestedId.trimmed(); !requested.isEmpty()) {
-        if (auto id = parsePackId(requested); !id) {
-            emitFailed(packError(1006, id.error()));
-            return;
-        }
     }
 
     setStatus(QStringLiteral("正在获取整合包版本…"));
@@ -220,7 +238,10 @@ void PackIndexTask::executeTask()
             emitSucceeded();
             return;
         }
-        auto result = parsePackIndex(*response, m_indexUrl, m_requestedId, m_channel);
+        const bool verify = APPLICATION->localTest().verifyDownloads;
+        if (m_checkLauncher)
+            m_launcher = parseLauncherIndex(*response, m_indexUrl, verify);
+        auto result = parsePackIndex(*response, m_indexUrl, m_requestedId, m_channel, verify);
         if (!result) {
             emitFailed(result.error());
             return;

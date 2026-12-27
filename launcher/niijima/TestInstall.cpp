@@ -103,7 +103,7 @@ bool Niijima::prepareAutomationDemo(MinecraftInstance* instance, const QString& 
         return false;
 
     const auto pack = QJsonDocument::fromJson(marker.readAll()).object().value("pack-id").toString();
-    auto release = parsePackIndex(index.readAll(), QUrl(local.root + "packs/latest.json"), pack);
+    auto release = parsePackIndex(index.readAll(), QUrl(local.root + "packs/latest.json"), pack, DefaultPackChannel, local.verifyDownloads);
     if (!release || !release->version.contains(".test") ||
         !verifyInstalledPackId(instance->instanceRoot(), instance->gameRoot(), release->id))
         return false;
@@ -190,7 +190,7 @@ void Niijima::installTest(const QString& packId, const QString& directory, bool 
         finish({{"error", "Local test distribution unavailable"}});
         return;
     }
-    auto release = parsePackIndex(index.readAll(), QUrl(local.root + "packs/latest.json"), packId);
+    auto release = parsePackIndex(index.readAll(), QUrl(local.root + "packs/latest.json"), packId, DefaultPackChannel, local.verifyDownloads);
     if (!release || !release->version.contains(".test")) {
         finish({{"error", release ? QStringLiteral("Expected a test release") : release.error()}});
         return;
@@ -203,6 +203,7 @@ void Niijima::installTest(const QString& packId, const QString& directory, bool 
     auto* importer = new InstanceImportTask(zip, false);
     importer->setCreateNewInstance(true);
     importer->setNiijimaRelease(true);
+    importer->setReleaseDigest(release->sha256);
     importer->setGroup(QStringLiteral("自动测试"));
     importer->setIcon(QStringLiteral("niijima-auto-test"));
     auto* task = APPLICATION->instances()->wrapInstanceTask(importer);

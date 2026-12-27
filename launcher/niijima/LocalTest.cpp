@@ -36,6 +36,22 @@ QUrl LocalTest::distributionUrl(const QUrl& url) const
     return url;
 }
 
+void LocalTest::loadReleaseConfig(const QString& filename)
+{
+    QFile file(filename);
+    if (!file.exists())
+        return;
+    if (!file.open(QIODevice::ReadOnly)) {
+        qWarning() << "Cannot read release configuration:" << filename;
+        return;
+    }
+    const auto object = QJsonDocument::fromJson(file.readAll()).object();
+    if (object.contains("verifyDownloads") && !object.value("verifyDownloads").isBool())
+        qWarning() << "Invalid verifyDownloads, keeping verification enabled";
+    verifyDownloads = object.value("verifyDownloads").toBool(true);
+    indexUrl = object.value("indexUrl").toString().trimmed();
+}
+
 LocalTest LocalTest::load(const QString& filename)
 {
     LocalTest config;
@@ -66,8 +82,9 @@ LocalTest LocalTest::load(const QString& filename)
     config.testWarning = object.contains("testWarning") && (!warning.isString() || !config.testWarningText.isEmpty());
     const QDir directory = QFileInfo(filename).absoluteDir();
     config.packs = directory.absoluteFilePath(object.value("packs").toString());
-    config.mirror = directory.absoluteFilePath(object.value("mirror").toString());
-    if (object.value("packs").toString().isEmpty() || object.value("mirror").toString().isEmpty() ||
+    if (!object.value("mirror").toString().isEmpty())
+        config.mirror = directory.absoluteFilePath(object.value("mirror").toString());
+    if (object.value("packs").toString().isEmpty() || (config.forceMirror && config.mirror.isEmpty()) ||
         !QFileInfo(QDir(config.packs).filePath("latest.json")).isFile() ||
         (config.forceMirror && (!QFileInfo(QDir(config.mirror).filePath("meta/v1/index.json")).isFile() ||
                                 !QDir(config.mirror).exists("assets") || !QDir(config.mirror).exists("files")))) {
@@ -93,7 +110,7 @@ QUrl LocalTest::resolve(const QUrl& requested) const
         return QUrl(QStringLiteral("file:"));
     if (relative.startsWith("packs/"))
         return QUrl::fromLocalFile(QDir(packs).absoluteFilePath(relative.mid(6)));
-    if (relative.startsWith("niijima-mirror/"))
+    if (!mirror.isEmpty() && relative.startsWith("niijima-mirror/"))
         return QUrl::fromLocalFile(QDir(mirror).absoluteFilePath(relative.mid(15)));
     return url;
 }

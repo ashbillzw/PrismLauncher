@@ -19,6 +19,27 @@ class NiijimaLocalTestTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void releaseConfig()
+    {
+        QTemporaryDir directory;
+        QFile file(directory.filePath("niijima-release.json"));
+        Niijima::LocalTest cfg;
+        cfg.loadReleaseConfig(file.fileName());
+        QVERIFY(cfg.verifyDownloads);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{ { "verifyDownloads", false }, { "indexUrl", "https://example.org/releases.json" } }).toJson());
+        file.close();
+        cfg.loadReleaseConfig(file.fileName());
+        QVERIFY(!cfg.enabled);
+        QVERIFY(!cfg.verifyDownloads);
+        QCOMPARE(cfg.indexUrl, QString("https://example.org/releases.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"verifyDownloads":"false"})");
+        file.close();
+        cfg.loadReleaseConfig(file.fileName());
+        QVERIFY(cfg.verifyDownloads);
+    }
+
     void memoryPolicy()
     {
         using Niijima::defaultMaxMemoryMiB;

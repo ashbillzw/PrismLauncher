@@ -47,6 +47,7 @@ class InstanceImportTask : public InstanceTask {
     ~InstanceImportTask() override = default;
     bool abort() override;
     bool reachedGameFilesDownload() const;
+    void setReleaseDigest(const QByteArray& digest) { m_releaseDigest = digest; }
     void setCreateNewInstance(bool createNew) { m_createNewInstance = createNew; }
 
    signals:
@@ -74,6 +75,7 @@ class InstanceImportTask : public InstanceTask {
     QUrl m_sourceUrl;
     bool m_trustedSource;
     QString m_archivePath;
+    QByteArray m_releaseDigest;
     Task::Ptr m_task;
     enum class ModpackType : std::uint8_t {
         Unknown,

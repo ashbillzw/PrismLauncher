@@ -1,7 +1,13 @@
 # Windows 安装器打包
 
-**2026-12-28 · 网站发行名**。NSIS 的 `NiijimaLauncher-Setup.exe` 是本地构建产物。官网发布时，使用与自更新 ZIP 相同的版本和内部编号，按[统一主表](整合包版本索引.md)准备 `新岛启动器 v1.0-r1.exe` 等发行副本。网页只读 `launcher.installer`，不可使用自更新 ZIP 代替安装器。下方旧文件名保留作历史记录。
+**2026-12-28 · 网站发行名**。NSIS 的 `NiijimaLauncher-Setup.exe` 是本地构建产物。官网发布时，显示版本取自内含的启动器，安装器修订号独立递增，按[统一主表](整合包版本索引.md)准备 `新岛启动器 v1.0-r3.exe` 等发行副本。网页只读 `launcher.installer`，不可使用自更新 ZIP 代替安装器。下方旧文件名保留作历史记录。
 
+
+## 2026-12-28 安装器 v1.0-r3 已发布
+
+`program_info/win_install_niijima.nsi.in` 的三语欢迎页删去关闭其他应用和重启计算机的通用段落。NSIS 3.13 打包通过。解包后 46 个文件与 r2 安装清单及内容一致，其中 37 个运行文件与自更新 ZIP 相同。未运行安装向导。整合包仓 `scripts/stage_downloads.py` 用 `--launcher-installer 3 "<安装器>" --launcher-update-id 2` 登记，不触发已安装用户更新。
+
+官网回读 `新岛启动器 v1.0-r3.exe` 为 32,031,085 字节，SHA-256 `76d13095b7fab3f1bcb684e7bdb1c5f564b15951d9da997fe7e4992df82038da`。同次将 PCL2 向导改名为 `新岛 PCL2 安装器 v1.0-r2.exe`，内容不变。网页保存名跟随主表。旧文件仍可下载。回退时先核对后续发布，原页面见整合包仓 `beacfa6:agent/web/niijima/dist/download/index.html`，原表与候选表见独立工作目录 `交付/安装器-1.0-r3-20261228/`。不得覆盖后续发行记录。
 
 ## 2026-11-17 安装器文案本地化
 

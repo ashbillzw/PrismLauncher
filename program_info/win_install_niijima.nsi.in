@@ -28,6 +28,7 @@ InstallDirRegKey HKCU "Software\NiijimaLauncher" "InstallDir"
 !define MUI_UNICON "@CMAKE_BINARY_DIR@/program_info/@Launcher_APP_BINARY_NAME@.ico"
 !define MUI_ABORTWARNING
 
+!define MUI_WELCOMEPAGE_TEXT "$(WelcomeIntro)$\r$\n$\r$\n$_CLICK"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_COMPONENTSPAGE_NODESC
 !insertmacro MUI_PAGE_COMPONENTS
@@ -42,6 +43,10 @@ InstallDirRegKey HKCU "Software\NiijimaLauncher" "InstallDir"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Japanese"
+
+LangString WelcomeIntro ${LANG_SIMPCHINESE} "此程序将引导你完成 $(^NameDA) 的安装。"
+LangString WelcomeIntro ${LANG_ENGLISH} "Setup will guide you through the installation of $(^NameDA)."
+LangString WelcomeIntro ${LANG_JAPANESE} "セットアップは、$(^NameDA) のインストールをご案内します。"
 
 LangString StartMenuShortcut ${LANG_SIMPCHINESE} "开始菜单快捷方式"
 LangString StartMenuShortcut ${LANG_ENGLISH} "Start Menu Shortcut"

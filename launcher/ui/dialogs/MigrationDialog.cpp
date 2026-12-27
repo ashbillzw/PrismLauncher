@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MigrationDialog.h"
+#include "Application.h"
 #include <QApplication>
 #include <QPauseAnimation>
 #include <QComboBox>
@@ -362,10 +363,33 @@ void MigrationDialog::apply()
         if (m_items[i]->isChecked())
             selected.insert(m_files.at(i).toObject().value("path").toString());
     }
+    if (!selected.contains("options.txt") || APPLICATION->localTest().enabled || m_busy()) {
+        finishMigration(selected, {});
+        return;
+    }
+    for (auto* item : m_items)
+        item->setEnabled(false);
+    m_versions->setEnabled(false);
+    m_confirm->setEnabled(false);
+    const QUrl url(APPLICATION->niijimaDistributionRoot() + "migration/options-v1.json");
+    Niijima::fetchOptionsBaseline(this, APPLICATION->network(), url, "cache/niijima/migration", m_source, m_versions->currentText(),
+                                  [this, selected](const QByteArray& baseline) {
+        if (!isVisible())
+            return;
+        for (qsizetype i = 0; i < m_items.size(); ++i)
+            m_items[i]->setEnabled(Niijima::migrationItemAvailable(m_source.gameDir, m_files.at(i).toObject()));
+        m_versions->setEnabled(true);
+        updateSelection();
+        finishMigration(selected, baseline);
+    });
+}
+
+void MigrationDialog::finishMigration(const QSet<QString>& selected, const QByteArray& baseline)
+{
     if (m_busy()) {
         qWarning() << "Settings migration: game is launching/running:" << m_target;
         m_error->setText(QStringLiteral("请关闭游戏再迁移"));
-    } else if (const auto result = Niijima::migrateSettings(m_source, m_versions->currentText(), m_target, selected); result) {
+    } else if (const auto result = Niijima::migrateSettings(m_source, m_versions->currentText(), m_target, selected, baseline); result) {
         accept();
         return;
     } else {

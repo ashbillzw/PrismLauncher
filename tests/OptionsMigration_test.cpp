@@ -10,6 +10,11 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QCryptographicHash>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include "niijima/OptionsMigration.h"
 
 class OptionsMigrationTest : public QObject {
@@ -21,6 +26,65 @@ class OptionsMigrationTest : public QObject {
         QCOMPARE(out.write(data), data.size());
     }
 private slots:
+    void onlineOptions()
+    {
+        QTemporaryDir tmp;
+        QDir root(tmp.path());
+        QVERIFY(root.mkpath("old"));
+        QVERIFY(root.mkpath("new"));
+        const auto target = root.filePath("new");
+        const Niijima::MigrationSource source{root.filePath("old"), "223"};
+        put(root.filePath("old/options.txt"), "fov:0\nkey:X\n");
+        put(root.filePath("new/options.txt"), "fov:1\nkey:Y\n");
+        put(root.filePath("new/niijima-pack.json"), R"({"pack-id":"224","migration":{"files":[{"path":"options.txt","mode":"mergeChangedKeys","defaults":[]}]}})");
+        const QByteArray baseline = "fov:0\nkey:A\n";
+        const auto hash = QString::fromLatin1(QCryptographicHash::hash(baseline, QCryptographicHash::Sha256).toHex());
+        const QJsonObject versions{{"master/223", hash}, {"legacy/1.5.0.ab", hash}};
+        const auto table = [&](QString data) {
+            return QJsonDocument(QJsonObject{{"schema", 1}, {"versions", versions}, {"options", QJsonObject{{hash, data}}}}).toJson();
+        };
+        QByteArray body = table(QString::fromUtf8(baseline));
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy::NoProxy);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QUrl url(QString("http://127.0.0.1:%1/migration/options-v1.json").arg(server.serverPort()));
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto* socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                QVERIFY(socket->readAll().startsWith("GET /migration/options-v1.json "));
+                socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        auto check = [&](const Niijima::MigrationSource& old, const QString& legacy, const QByteArray& expected) {
+            std::optional<QByteArray> result;
+            QObject context;
+            Niijima::fetchOptionsBaseline(&context, &network, url, root.filePath("cache"), old, legacy,
+                                          [&](QByteArray data) { result = data; });
+            QTRY_VERIFY(result.has_value());
+            QCOMPARE(*result, expected);
+            if (old.packId == "223" && old.channel == "master")
+                QVERIFY(Niijima::migrateSettings(old, {}, target, std::nullopt, *result));
+        };
+        check(source, {}, baseline);
+        QFile migrated(root.filePath("new/options.txt"));
+        QVERIFY(migrated.open(QIODevice::ReadOnly));
+        QCOMPARE(migrated.readAll(), QByteArray("fov:1\nkey:X\n"));
+        migrated.close();
+        check({source.gameDir, "223", "admin"}, {}, {});
+        body = table("fov:1");
+        check(source, {}, baseline); // bad digest cannot replace the cache
+        server.close();
+        check({source.gameDir, {}}, "1.5.0.ab", baseline);
+        check({source.gameDir, "222"}, {}, {});
+        QVERIFY(!Niijima::migrateSettings(source, {}, target));
+        QVERIFY(root.mkpath("new/ashbill/migration"));
+        put(root.filePath("new/ashbill/migration/fallback"), baseline);
+        put(root.filePath("new/niijima-pack.json"), R"({"pack-id":"224","migration":{"files":[{"path":"options.txt","mode":"mergeChangedKeys","defaults":[{"fromPackIds":["223"],"file":"ashbill/migration/fallback"}]}]}})");
+        QVERIFY(Niijima::migrateSettings(source, {}, target));
+    }
+
     void compactRules()
     {
         QTemporaryDir temp;

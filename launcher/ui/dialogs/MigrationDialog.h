@@ -31,6 +31,7 @@ private:
     void chooseItems(const Niijima::MigrationSource& source);
     void updateSelection();
     void apply();
+    void finishMigration(const QSet<QString>& selected, const QByteArray& baseline);
     void selectFolder();
     QString m_target;
     Niijima::MigrationSource m_source;

@@ -4,6 +4,10 @@
 #include "PackError.h"
 #include "InstalledPacks.h"
 #include "PackIndex.h"
+#include <QCryptographicHash>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -265,9 +269,81 @@ static Result<> migrateDirectories(const QString& source, const QString& target,
     return {};
 }
 
+// The distribution supplies comparison data only. Paths, actions and the player's settings stay local.
+void fetchOptionsBaseline(QObject* context, QNetworkAccessManager* network, const QUrl& url, const QString& cacheDir,
+                          const MigrationSource& source, const QString& legacyVersion, std::function<void(QByteArray)> done)
+{
+    constexpr qint64 limit = 1024 * 1024;
+    const auto key = source.packId.isEmpty() ? "legacy/" + legacyVersion : source.channel + '/' + source.packId;
+    const auto digest = [](const QByteArray& data) { return QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex(); };
+    const auto cache = QDir(cacheDir).filePath(QString::fromLatin1(digest(url.toEncoded())) + ".json");
+    const auto lookup = [key, digest](const QByteArray& data) -> QByteArray {
+        if (data.size() > limit)
+            return {};
+        const auto table = QJsonDocument::fromJson(data).object();
+        const auto hash = table.value("versions").toObject().value(key).toString();
+        const auto text = table.value("options").toObject().value(hash).toString().toUtf8();
+        if (table.value("schema").toInt() != 1 || text.isEmpty() || digest(text) != hash.toLatin1())
+            return {};
+        return text;
+    };
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    auto* reply = network->get(request);
+    reply->setReadBufferSize(limit + 1);
+    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > limit)
+            reply->abort();
+    });
+    QTimer::singleShot(4000, reply, &QNetworkReply::abort);
+    QObject::connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    QObject::connect(reply, &QNetworkReply::finished, context, [=] {
+        if (!reply->error() && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
+            const auto data = reply->readAll();
+            const auto options = lookup(data);
+            if (!options.isEmpty()) {
+                QSaveFile file(cache);
+                if (QDir().mkpath(cacheDir) && file.open(QIODevice::WriteOnly) && file.write(data) == data.size())
+                    file.commit();
+                qInfo() << "Settings migration: using online defaults";
+                done(options);
+                return;
+            }
+        }
+        QFile file(cache);
+        const auto options = file.open(QIODevice::ReadOnly) ? lookup(file.read(limit + 1)) : QByteArray{};
+        qInfo() << "Settings migration:" << (options.isEmpty() ? "trying bundled defaults" : "using cached defaults");
+        done(options);
+    });
+}
+
+static Result<QByteArray> bundledBaseline(const MigrationSource& source, const QString& legacyVersion, const QString& targetDir,
+                                          const QJsonObject& entry)
+{
+    const auto path = entry.value("path").toString();
+    for (const auto& item : entry.value("defaults").toArray()) {
+        const auto rule = item.toObject();
+        const bool matches = source.packId.isEmpty()
+            ? !legacyVersion.isEmpty() && (rule.value("fromLegacyVersions").toArray().contains(legacyVersion) || rule.value("fromLegacyVersion") == legacyVersion)
+            : rule.value("channel").toString(DefaultPackChannel) == source.channel && matchesPackId(rule.value("fromPackIds").toArray(), source.packId);
+        if (matches) {
+            // This rule may read only a bundled options baseline within the new game directory.
+            const auto defaultFile = rule.value("file").toString();
+            const auto pathInfo = QFileInfo(QDir(targetDir).filePath(defaultFile));
+            const auto relative = QDir(QFileInfo(targetDir).canonicalFilePath()).relativeFilePath(pathInfo.canonicalFilePath());
+            if (!pathInfo.isFile() || !(relative.startsWith("ashbill/migration/") || relative.startsWith("migration/defaults/"))) {
+                return std::unexpected(packError(4002, QStringLiteral("Missing or invalid baseline: %1").arg(pathInfo.filePath())));
+            }
+            return contents(pathInfo.canonicalFilePath());
+        }
+    }
+    return std::unexpected(packError(4002, QStringLiteral("No baseline for %1 (channel %2, pack-id %3, legacy %4) in %5")
+                                                   .arg(path, source.channel, source.packId, legacyVersion, targetDir)));
+}
+
 static Result<> prepareFile(const MigrationSource& source, const QString& legacyVersion, const QString& targetDir,
-                                                const QJsonObject& entry, std::vector<std::unique_ptr<QSaveFile>>& pending,
-                                                QSet<QString>& destinations)
+                            const QJsonObject& entry, std::vector<std::unique_ptr<QSaveFile>>& pending,
+                            QSet<QString>& destinations, const QByteArray& optionsBaseline)
 {
     const auto path = entry.value("path").toString();
     const QFileInfo from(QDir(source.gameDir).filePath(path));
@@ -293,29 +369,11 @@ static Result<> prepareFile(const MigrationSource& source, const QString& legacy
         return std::unexpected(QStringLiteral("请选择迁移源版本文件夹"));
     }
 
-    QString baseline;
-    for (const auto& item : entry.value("defaults").toArray()) {
-        const auto rule = item.toObject();
-        const bool matches = source.packId.isEmpty()
-            ? !legacyVersion.isEmpty() && (rule.value("fromLegacyVersions").toArray().contains(legacyVersion) || rule.value("fromLegacyVersion") == legacyVersion)
-            : rule.value("channel").toString(DefaultPackChannel) == source.channel && matchesPackId(rule.value("fromPackIds").toArray(), source.packId);
-        if (matches) {
-            // This rule may read only a bundled options baseline within the new game directory.
-            const auto defaultFile = rule.value("file").toString();
-            const auto pathInfo = QFileInfo(QDir(targetDir).filePath(defaultFile));
-            const auto relative = QDir(QFileInfo(targetDir).canonicalFilePath()).relativeFilePath(pathInfo.canonicalFilePath());
-            if (!pathInfo.isFile() || !(relative.startsWith("ashbill/migration/") || relative.startsWith("migration/defaults/"))) {
-                return std::unexpected(packError(4002, QStringLiteral("Missing or invalid baseline: %1").arg(pathInfo.filePath())));
-            }
-            baseline = pathInfo.canonicalFilePath();
-            break;
-        }
+    QByteArray original = path == "options.txt" ? optionsBaseline : QByteArray{};
+    if (original.isEmpty()) {
+        TRY_INTO(const auto bundled, bundledBaseline(source, legacyVersion, targetDir, entry));
+        original = bundled;
     }
-    if (baseline.isEmpty()) {
-        return std::unexpected(packError(4002, QStringLiteral("No baseline for %1 (channel %2, pack-id %3, legacy %4) in %5")
-                                                   .arg(path, source.channel, source.packId, legacyVersion, targetDir)));
-    }
-    TRY_INTO(const auto original, contents(baseline));
     TRY_INTO(const auto previous, contents(from.absoluteFilePath()));
     TRY_INTO(const auto current, contents(to.absoluteFilePath()));
     const auto defaults = values(original);
@@ -347,7 +405,8 @@ static Result<> prepareFile(const MigrationSource& source, const QString& legacy
     return {};
 }
 
-Result<> migrateSettings(const MigrationSource& source, const QString& legacyVersion, const QString& targetDir, const std::optional<QSet<QString>>& selected)
+Result<> migrateSettings(const MigrationSource& source, const QString& legacyVersion, const QString& targetDir,
+                         const std::optional<QSet<QString>>& selected, const QByteArray& optionsBaseline)
 {
     if (QFileInfo(source.gameDir) == QFileInfo(targetDir)) {
         qWarning() << "Settings migration: selected the target directory" << targetDir;
@@ -374,7 +433,7 @@ Result<> migrateSettings(const MigrationSource& source, const QString& legacyVer
             directories.append(path);
             continue;
         }
-        auto result = prepareFile(source, legacyVersion, targetDir, rule.toObject(), pending, destinations);
+        auto result = prepareFile(source, legacyVersion, targetDir, rule.toObject(), pending, destinations, optionsBaseline);
         if (!result)
             return result;
     }

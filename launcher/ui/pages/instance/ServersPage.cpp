@@ -417,16 +417,23 @@ class ServersModel : public QAbstractListModel {
         beginResetModel();
         try {
             QList<Server> servers;
+            QList<nbt::tag_compound> hiddenServers;
             auto serversDat = parseServersDat(serversPath());
             if (serversDat) {
                 auto& serversList = serversDat->at("servers").as<nbt::tag_list>();
                 for (auto& iter : serversList) {
                     auto& serverTag = iter.as<nbt::tag_compound>();
+                    // Direct-connect history must not be shown or pinged, but belongs in servers.dat.
+                    if (serverTag.has_key("hidden", nbt::tag_type::Byte) && serverTag.at("hidden").as<nbt::tag_byte>().get()) {
+                        hiddenServers.append(std::move(serverTag));
+                        continue;
+                    }
                     Server s(serverTag);
                     servers.append(s);
                 }
             }
             m_servers.swap(servers);
+            m_hiddenServers.swap(hiddenServers);
             m_loaded = true;
         } catch (const std::bad_cast&) {
             m_loaded = false;
@@ -500,6 +507,9 @@ class ServersModel : public QAbstractListModel {
             server.serialize(serverNbt);
             list.push_back(std::move(serverNbt));
         }
+        for (const auto& hidden : m_hiddenServers) {
+            list.push_back(nbt::tag_compound(hidden));
+        }
         out.insert("servers", nbt::value(std::move(list)));
 
         if (!serializeServerDat(path, &out)) {
@@ -563,6 +573,7 @@ class ServersModel : public QAbstractListModel {
     bool m_dirty = false;
     QString m_path;
     QList<Server> m_servers;
+    QList<nbt::tag_compound> m_hiddenServers;
     QFileSystemWatcher* m_watcher = nullptr;
     QTimer m_saveTimer;
     ConcurrentTask::Ptr m_currentQueryTask = nullptr;

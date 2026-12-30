@@ -1,4 +1,5 @@
 Premain-Class: org.prismlauncher.BackgroundAgent
 Niijima-Automation-Demo: 1
 Niijima-Demo-Windows: 1
+Niijima-Background-Windows: 1
 

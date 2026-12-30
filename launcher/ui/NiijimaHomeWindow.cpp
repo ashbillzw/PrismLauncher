@@ -512,7 +512,8 @@ void NiijimaHomeWindow::cancelUpdateCheck()
 
 void NiijimaHomeWindow::checkForUpdates(const QString& launchId)
 {
-    if (m_task && m_task->isRunning())
+    // Reactivation from the directory picker must not replace the pending release or its digest.
+    if (m_choosingInstancePath || (m_task && m_task->isRunning()))
         return;
     const auto previousId = updateAvailable() ? m_update.release->id : 0;
     cancelUpdateCheck();
@@ -1034,9 +1035,27 @@ void NiijimaHomeWindow::startReleaseLookup(const QUrl& indexUrl, const QString& 
 
 void NiijimaHomeWindow::startImport(const QUrl& url)
 {
-    if (m_task && m_task->isRunning())
+    if (m_choosingInstancePath || (m_task && m_task->isRunning()))
         return;
     cancelUpdateCheck();
+    if (auto* prompt = InstancePathDialog::createIfNeeded(this, APPLICATION->settings())) {
+        m_choosingInstancePath = true;
+        prompt->setAttribute(Qt::WA_DeleteOnClose);
+        connect(prompt, &QDialog::finished, this, [this, url](int result) {
+            m_choosingInstancePath = false;
+            if (result == QDialog::Accepted)
+                downloadInstance(url);
+            else
+                refresh();
+        });
+        prompt->open();
+        return;
+    }
+    downloadInstance(url);
+}
+
+void NiijimaHomeWindow::downloadInstance(const QUrl& url)
+{
     const auto release = m_update.release && m_update.release->packUrl == url ? m_update.release : std::nullopt;
     // A configurable URL is not automatically a trusted distribution source.
     auto* importer = new InstanceImportTask(url, false, this);

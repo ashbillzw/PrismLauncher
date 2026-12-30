@@ -59,6 +59,8 @@ class NiijimaHomeWindow : public QWidget {
     void showDownloadError(const QString& message);
     void startReleaseLookup(const QUrl& indexUrl, const QString& requestedId);
     void startImport(const QUrl& url);
+    void downloadInstance(const QUrl& url);
+    bool m_choosingInstancePath = false;
     void updateTransferText(const TaskStepProgress& progress);
     QPixmap m_frostedBackground;
     NiijimaInstallStatus* m_installStatus;

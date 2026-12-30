@@ -3,6 +3,11 @@
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QLineEdit>
+#include <QTextEdit>
+#include <QTemporaryDir>
+#include "settings/INISettingsObject.h"
+#include "settings/Setting.h"
+#include "InstanceList.h"
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -32,6 +37,105 @@ class HomePanelDialogTest : public QObject {
     };
 
 private slots:
+    void instancePathPrompt()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto config = root.filePath("launcher.cfg");
+        const auto old = root.filePath("old");
+        const auto selected = root.filePath("new");
+        const auto extra = root.filePath("extra");
+        QVERIFY(QDir().mkpath(old + "/existing"));
+        QVERIFY(QDir().mkpath(selected));
+        QVERIFY(QDir().mkpath(extra));
+        QFile marker(old + "/existing/instance.cfg");
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+
+        QWidget home;
+        home.resize(960, 600);
+        auto registerSettings = [](INISettingsObject& settings) {
+            settings.registerSetting("InstanceDir", "instances");
+            settings.registerSetting("AdditionalInstanceDirs", QStringList{});
+            settings.registerSetting("NiijimaInstancePathPromptShown", false);
+        };
+        {
+            INISettingsObject settings(config);
+            registerSettings(settings);
+            settings.set("InstanceDir", old);
+            settings.set("AdditionalInstanceDirs", QStringList{extra, selected});
+            auto* prompt = InstancePathDialog::createIfNeeded(&home, &settings);
+            QVERIFY(prompt);
+            prompt->open();
+            QCOMPARE(prompt->windowTitle(), QStringLiteral("请设定实例下载路径"));
+            prompt->selectDirectory(selected);
+            prompt->selectDirectory({});  // Native picker cancelled; keep the last selection.
+            QCOMPARE(settings.get("InstanceDir").toString(), old);
+            QTest::keyClick(prompt, Qt::Key_Escape);
+            QCOMPARE(prompt->result(), int(QDialog::Rejected));
+            QCOMPARE(settings.get("InstanceDir").toString(), old);
+            QVERIFY(!InstancePathDialog::createIfNeeded(&home, &settings));
+        }
+        {
+            INISettingsObject settings(config);
+            registerSettings(settings);
+            QVERIFY(!InstancePathDialog::createIfNeeded(&home, &settings));
+            settings.set("NiijimaInstancePathPromptShown", false);
+            InstanceList instances(&settings, {old, extra, selected});
+            // Exercise the real directory watchers and staging without loading Minecraft or an account.
+            disconnect(&instances, &InstanceList::instancesChanged, &instances, &InstanceList::loadList);
+            for (const auto* key : {"InstanceDir", "AdditionalInstanceDirs"})
+                connect(settings.getSetting(key).get(), &Setting::SettingChanged, &instances, &InstanceList::on_InstFolderChanged);
+            QSignalSpy changed(&instances, &InstanceList::instancesChanged);
+            QSignalSpy removed(&instances, &QAbstractItemModel::rowsRemoved);
+            auto* prompt = InstancePathDialog::createIfNeeded(&home, &settings);
+            QVERIFY(prompt);
+            prompt->open();
+            prompt->selectDirectory(selected);
+            prompt->selectDirectory({});
+            QTest::keyClick(prompt, Qt::Key_Return);
+            QCOMPARE(prompt->result(), int(QDialog::Accepted));
+            QCOMPARE(changed.count(), 1);
+            QCOMPARE(removed.count(), 0);
+            QCOMPARE(instances.instanceDirs(), (QStringList{QDir(selected).canonicalPath(), QDir(old).canonicalPath(), QDir(extra).canonicalPath()}));
+            const auto staging = instances.getStagedInstancePath({});
+            QVERIFY(staging.startsWith(QDir(selected).canonicalPath() + "/.tmp/"));
+        }
+        INISettingsObject saved(config);
+        registerSettings(saved);
+        QCOMPARE(saved.get("InstanceDir").toString(), selected);
+        QCOMPARE(saved.get("AdditionalInstanceDirs").toStringList(), (QStringList{old, extra}));
+        QVERIFY(!InstancePathDialog::createIfNeeded(&home, &saved));
+        QVERIFY(marker.exists());
+        QVERIFY(!QFile::exists(selected + "/existing/instance.cfg"));
+    }
+
+    void keepDefaultInstancePath()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        INISettingsObject settings(root.filePath("launcher.cfg"));
+        settings.registerSetting("InstanceDir", "instances");
+        settings.registerSetting("AdditionalInstanceDirs", QStringList{});
+        settings.registerSetting("NiijimaInstancePathPromptShown", false);
+        QWidget home;
+        home.resize(960, 600);
+        auto* prompt = InstancePathDialog::createIfNeeded(&home, &settings);
+        QVERIFY(prompt);
+        prompt->open();
+        auto* path = prompt->findChild<QTextEdit*>("instancePath");
+        QVERIFY(path);
+        QVERIFY(path->toPlainText().contains(QDir::toNativeSeparators(QDir("instances").absolutePath())));
+        const auto initialHeight = path->height();
+        prompt->selectDirectory(root.filePath(QString(180, 'a')));
+        QTRY_VERIFY(path->height() > initialHeight);
+        prompt->selectDirectory("instances");
+        prompt->accept();
+        QCOMPARE(settings.get("InstanceDir").toString(), QStringLiteral("instances"));
+        QVERIFY(settings.get("AdditionalInstanceDirs").toStringList().isEmpty());
+        QVERIFY(!InstancePathDialog::createIfNeeded(&home, &settings));
+    }
+
     void unattendedWindows()
     {
         auto steps = QJsonDocument::fromJson(R"([

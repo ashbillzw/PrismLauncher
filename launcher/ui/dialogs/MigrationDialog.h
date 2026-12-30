@@ -24,6 +24,21 @@ QMessageBox* makeInstallExitPrompt(QWidget* home);
 std::optional<QString> requestHomeChannelCode(QWidget* home);
 void showHomeChannelError(QWidget* home, const QString& reason);
 
+class SettingsObject;
+class QTextEdit;
+class InstancePathDialog final : public HomePanelDialog {
+public:
+    static InstancePathDialog* createIfNeeded(QWidget* home, SettingsObject* settings);
+    void selectDirectory(const QString& path);
+    void accept() override;
+
+private:
+    InstancePathDialog(QWidget* home, SettingsObject* settings);
+    SettingsObject* m_settings;
+    QTextEdit* m_path;
+    QString m_directory;
+};
+
 class MigrationDialog final : public HomePanelDialog {
 public:
     MigrationDialog(QWidget* home, QString targetGameDir, Niijima::MigrationSource automatic, QString version, std::function<bool()> busy);

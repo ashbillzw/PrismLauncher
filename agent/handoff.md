@@ -1,5 +1,11 @@
 # PrismLauncher 交接
 
+## 2026-12-30 · 首页首次下载时选择实例目录（未发布）
+
+新岛首页安装或更新在确认整合包版本后、创建导入任务前显示一次共用面板。NiijimaInstancePathPromptShown 默认为 false，旧配置同样适用。看到提示后即记录，Esc 取消本次下载，确定后继续。选择其他位置时将原 InstanceDir 加入 AdditionalInstanceDirs，保留其他目录，旧实例不搬动。主目录优先，同名实例文件夹仍按 Prism 规则只显示一个。共享资源、Java 和缓存路径不变。
+
+入口在 launcher/ui/NiijimaHomeWindow.cpp 的 startImport，面板在 launcher/ui/dialogs/MigrationDialog.cpp。Release 编译和 HomePanelDialog、NiijimaInstalledPacks、NiijimaPackIndex 通过，覆盖临时目录换盘、暂存、配置重载、长路径和取消。未在真实客户端完成下载和游戏启动。当前发行仍为 1.0.beta02。
+
 ## 2026-12-28 · 新岛 1.0.beta02 已发布
 
 `1ebc23f30` 安装器 r5 和自更新 r4 的 37 项运行文件逐项一致。服务器列表跳过隐藏直连记录，不探测，保存时保留其字段。无界面模型增删改存与重载、三项 CTest 通过。含下述微软回调修复，真实账号登录和安装界面未测。回退方法见整合包 `agent/版本发布/1.6公测交付-20261226.md` 的 beta10 记录。

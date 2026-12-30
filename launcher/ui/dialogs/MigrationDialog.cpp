@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "MigrationDialog.h"
 #include "Application.h"
+#include "niijima/PackError.h"
+#include "settings/SettingsObject.h"
 #include <QApplication>
+#include <QAbstractTextDocumentLayout>
+#include <QTextEdit>
 #include <QPauseAnimation>
 #include <QComboBox>
 #include <QCheckBox>
@@ -193,6 +197,82 @@ HomePanelDialog::HomePanelDialog(QWidget* home, const QString& title, int width)
     layout->addWidget(card, 0, Qt::AlignCenter);
     m_title = heading(title, card, 17);
     form = panelBody(card, m_title);
+}
+
+InstancePathDialog* InstancePathDialog::createIfNeeded(QWidget* home, SettingsObject* settings)
+{
+    if (settings->get("NiijimaInstancePathPromptShown").toBool())
+        return nullptr;
+
+    auto* dialog = new InstancePathDialog(home, settings);
+    // Esc cancels this download, but the player has already seen the prompt.
+    settings->set("NiijimaInstancePathPromptShown", true);
+    return dialog;
+}
+
+InstancePathDialog::InstancePathDialog(QWidget* home, SettingsObject* settings)
+    : HomePanelDialog(home, Niijima::releaseText("请设定实例下载路径", "Choose an instance download folder", "インスタンスの保存先を選択"), 508),
+      m_settings(settings)
+{
+    using Niijima::releaseText;
+    m_path = new QTextEdit(this);
+    m_path->setObjectName("instancePath");
+    m_path->setReadOnly(true);
+    m_path->setFocusPolicy(Qt::ClickFocus);
+    m_path->setFrameShape(QFrame::NoFrame);
+    m_path->setStyleSheet("background: transparent; color: #352c22;");
+    m_path->document()->setDocumentMargin(0);
+    m_path->setFixedHeight(m_path->fontMetrics().height());
+    connect(m_path->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, m_path, [this](QSizeF size) {
+        m_path->setFixedHeight(qBound(m_path->fontMetrics().height(), qCeil(size.height()), height() / 2));
+    });
+    form->addWidget(m_path);
+    selectDirectory(settings->get("InstanceDir").toString());
+
+    auto* row = new QHBoxLayout;
+    form->addLayout(row);
+    row->addStretch();
+    auto* browse = new QPushButton(releaseText("浏览…", "Browse…", "参照…"), this);
+    auto* ok = new QPushButton(releaseText("确定", "OK", "決定"), this);
+    ok->setProperty("primary", true);
+    ok->setDefault(true);
+    ok->setFocus();
+    row->addWidget(browse);
+    row->addWidget(ok);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        selectDirectory(QFileDialog::getExistingDirectory(this, windowTitle(), m_directory));
+    });
+    connect(ok, &QPushButton::clicked, this, &InstancePathDialog::accept);
+}
+
+void InstancePathDialog::selectDirectory(const QString& path)
+{
+    if (path.isEmpty())
+        return;
+    m_directory = QDir(path).absolutePath();
+    const auto native = QDir::toNativeSeparators(m_directory);
+    m_path->setPlainText(Niijima::releaseText("当前：%1", "Current: %1", "現在：%1").arg(native));
+    m_path->setToolTip(native);
+}
+
+void InstancePathDialog::accept()
+{
+    const auto previous = m_settings->get("InstanceDir").toString();
+    if (QDir(previous) != QDir(m_directory)) {
+        // Preserve relative paths (portable installations) and unrelated extra folders.
+        auto extra = m_settings->get("AdditionalInstanceDirs").toStringList();
+        extra.removeIf([&](const QString& dir) { return QDir(dir) == QDir(previous); });
+        if (!previous.isEmpty())
+            extra.prepend(previous);
+        // Both settings notify InstanceList immediately. Keep both roots visible throughout the switch.
+        m_settings->suspendSave();
+        m_settings->set("AdditionalInstanceDirs", extra);
+        m_settings->set("InstanceDir", m_directory);
+        if (extra.removeIf([&](const QString& dir) { return QDir(dir) == QDir(m_directory); }))
+            m_settings->set("AdditionalInstanceDirs", extra);
+        m_settings->resumeSave();
+    }
+    QDialog::accept();
 }
 
 QMessageBox* makeInstallExitPrompt(QWidget* home)

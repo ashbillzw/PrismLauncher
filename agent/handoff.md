@@ -1,10 +1,16 @@
 # PrismLauncher 交接
 
-## 2026-12-30 · 首页首次下载时选择实例目录（未发布）
+## 2026-12-30 · 新岛 1.0.beta03 已发布
+
+20:48（北京时间）官网安装器和自更新包同时切换到 r6。安装器从 r5 升到 r6，自动更新从 r4 直接升到 r6，内部 ID 为 6。含 2ba0246a2 的实例路径提示和 c0a152c2e 的下载目标版本显示。历史记录、直链与其他渠道不变。
+
+Release 和六项 CTest 通过。NSIS 3.13 解包 46 项，37 个运行文件与更新 ZIP 一致。两个文件在源站和公网完整校验通过，切换后已回读主表及 beta02 旧链接。未实际执行安装向导或跨版本自更新。交付目录为独立工作区 交付/启动器-1.0.beta03-r6-20261230/，含 previous.json 和 packs/latest.json。如需回退，先核对线上主表 SHA-256 仍为 6e9dc712a559b885b6315d5dec2a14b82b9c632ed03217df0ac671e85e20820e，另获授权后恢复前表。已有后续发行时不得覆盖，已升级客户端不会自动降级。
+
+## 2026-12-30 · 首页首次下载时选择实例目录（随 beta03 发布）
 
 新岛首页安装或更新在确认整合包版本后、创建导入任务前显示一次共用面板。NiijimaInstancePathPromptShown 默认为 false，旧配置同样适用。看到提示后即记录，Esc 取消本次下载，确定后继续。选择其他位置时将原 InstanceDir 加入 AdditionalInstanceDirs，保留其他目录，旧实例不搬动。主目录优先，同名实例文件夹仍按 Prism 规则只显示一个。共享资源、Java 和缓存路径不变。
 
-入口在 launcher/ui/NiijimaHomeWindow.cpp 的 startImport，面板在 launcher/ui/dialogs/MigrationDialog.cpp。Release 编译和 HomePanelDialog、NiijimaInstalledPacks、NiijimaPackIndex 通过，覆盖临时目录换盘、暂存、配置重载、长路径和取消。未在真实客户端完成下载和游戏启动。当前发行仍为 1.0.beta02。
+入口在 launcher/ui/NiijimaHomeWindow.cpp 的 startImport，面板在 launcher/ui/dialogs/MigrationDialog.cpp。Release 编译和 HomePanelDialog、NiijimaInstalledPacks、NiijimaPackIndex 通过，覆盖临时目录换盘、暂存、配置重载、长路径和取消。未在真实客户端完成下载和游戏启动。
 
 ## 2026-12-28 · 新岛 1.0.beta02 已发布
 

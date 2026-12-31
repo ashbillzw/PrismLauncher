@@ -14,7 +14,7 @@ from zipfile import BadZipFile, ZipFile
 
 MARKER = "overrides/niijima-pack.json"
 INDEX = "modrinth.index.json"
-REPO_INDEX = Path(__file__).resolve().parent / "deploy/packs/latest.json"
+DEFAULT_REGISTRY = Path.home() / ".niijima/releases/latest.json"
 
 
 def read_json(data):
@@ -165,7 +165,7 @@ def extend_options_range(source, target, previous, key):
     print(f"Migration defaults: {name} verified through master/{key} for the next build")
 
 
-def register(source, packs, registry=REPO_INDEX, channel="master", pack_id=None, config=None):
+def register(source, packs, registry=DEFAULT_REGISTRY, channel="master", pack_id=None, config=None):
     verify = integrity_enabled(config, packs)
     packs.mkdir(parents=True, exist_ok=True)
     registry.parent.mkdir(parents=True, exist_ok=True)
@@ -255,7 +255,7 @@ if __name__ == "__main__":
     parser.add_argument("--channel", default="master")
     parser.add_argument("--pack-id", type=int, help="Align a release with a numbered version on another channel")
     dest = parser.add_mutually_exclusive_group()
-    dest.add_argument("--registry", type=Path, default=REPO_INDEX, help="Additional maintenance index")
+    dest.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY, help="Additional maintenance index")
     dest.add_argument("--standalone", action="store_true", help="Only update the distribution index")
     parser.add_argument("--config", type=Path)
     args = parser.parse_args()

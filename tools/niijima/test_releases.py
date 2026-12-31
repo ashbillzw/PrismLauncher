@@ -43,6 +43,21 @@ class Releases(unittest.TestCase):
     def launcher(self):
         register_launcher(self.runtime, self.packs, self.registry, version_file=self.version)
 
+    def test_default_registry_is_shared_outside_checkout(self):
+        # Use a fresh interpreter so both module defaults see the isolated home.
+        script = """
+from pathlib import Path
+from register_pack import DEFAULT_REGISTRY, register
+from register_launcher import register_launcher
+from inspect import signature
+expected = Path.home() / '.niijima/releases/latest.json'
+assert DEFAULT_REGISTRY == expected
+for writer in (register, register_launcher):
+    assert signature(writer).parameters['registry'].default == expected
+"""
+        subprocess.run([sys.executable, "-B", "-c", script], cwd=Path(__file__).parent,
+                       env={**os.environ, "USERPROFILE": str(self.root)}, check=True)
+
     def test_independent_publication(self):
         legacy = {"4": {"file": "old.zip", "version": "old", "notes": 1}}
         self.registry.write_bytes(encode(legacy))

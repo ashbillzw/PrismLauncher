@@ -5,7 +5,7 @@ import re
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from register_pack import (REPO_INDEX, history, integrity_enabled, load_tables,
+from register_pack import (DEFAULT_REGISTRY, history, integrity_enabled, load_tables,
                            publish, read_json, registration_lock)
 
 VERSION = Path(__file__).resolve().parents[2] / "launcher/resources/niijima/version.json"
@@ -32,7 +32,7 @@ def runtime_files(root):
             yield path.name, path
 
 
-def register_launcher(runtime, packs, registry=REPO_INDEX, config=None, version_file=VERSION):
+def register_launcher(runtime, packs, registry=DEFAULT_REGISTRY, config=None, version_file=VERSION):
     version = read_json(version_file.read_bytes())
     key, label = version["id"], version["version"]
     if not re.fullmatch(r"[1-9][0-9]*", key) or int(key) >= 2**64 or not isinstance(label, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]*", label):
@@ -71,7 +71,7 @@ if __name__ == "__main__":
     parser.add_argument("runtime", type=Path, help="Clean runtime from cmake --install")
     parser.add_argument("packs", type=Path)
     dest = parser.add_mutually_exclusive_group()
-    dest.add_argument("--registry", type=Path, default=REPO_INDEX)
+    dest.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
     dest.add_argument("--standalone", action="store_true")
     parser.add_argument("--config", type=Path)
     args = parser.parse_args()
